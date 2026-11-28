@@ -1,0 +1,57 @@
+services:
+    # image project
+    app:
+        build:
+            context: .
+            dockerfile: Dockerfile
+        container_name: ms-shipping-app
+        restart: unless-stopped
+        working_dir: /var/www/
+        volumes:
+            - ./:/var/www
+        depends_on:
+            - redis
+        networks:
+            - acme_network
+
+    # nginx
+    nginx:
+        image: nginx:alpine
+        restart: unless-stopped
+        ports:
+            - "8991:80"
+        volumes:
+            - ./:/var/www
+            - ./docker/nginx/:/etc/nginx/conf.d/
+        networks:
+            - acme_network
+
+    postgres:
+        image: postgres:15
+        container_name: shipping_postgres
+        restart: always
+        environment:
+            POSTGRES_DB: ${DB_DATABASE}
+            POSTGRES_USER: ${DB_USERNAME}
+            POSTGRES_PASSWORD: ${DB_PASSWORD}
+        ports:
+            - "5436:5432"
+        volumes:
+            - postgres_data:/var/lib/postgresql/data
+        networks:
+            - acme_network
+
+    # redis
+    redis:
+        image: redis:latest
+        networks:
+            - acme_network
+
+volumes:
+    postgres_data:
+        driver: local
+
+networks:
+    acme_network:
+        driver: bridge
+        external: true

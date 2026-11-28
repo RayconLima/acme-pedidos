@@ -1,0 +1,13 @@
+# Variáveis de ambiente locais (os serviços versionam apenas .env.example)
+.env
+**/.env
+!**/.env.example
+
+# Dependências e artefatos
+**/vendor/
+**/node_modules/
+**/storage/logs/*.log
+**/.phpunit.result.cache
+
+# Notas locais, fora do repositório público
+AI_PROMPTS_MICROSERVICES.md

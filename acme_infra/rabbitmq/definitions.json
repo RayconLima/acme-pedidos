@@ -1,0 +1,145 @@
+{
+  "vhosts": [
+    {
+      "name": "/"
+    }
+  ],
+  "users": [
+    {
+      "name": "acme",
+      "password": "acme123",
+      "tags": "administrator"
+    }
+  ],
+  "permissions": [
+    {
+      "user": "acme",
+      "vhost": "/",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "acme.events",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "ms-orders.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "ms-inventory.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "ms-shipping.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "ms-invoicing.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "ms-notification.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    }
+  ],
+  "bindings": [
+    {
+      "source": "acme.events",
+      "vhost": "/",
+      "destination": "ms-inventory.queue",
+      "destination_type": "queue",
+      "routing_key": "orders.created",
+      "arguments": {}
+    },
+    {
+      "source": "acme.events",
+      "vhost": "/",
+      "destination": "ms-inventory.queue",
+      "destination_type": "queue",
+      "routing_key": "infra.health.inventory",
+      "arguments": {}
+    },
+    {
+      "source": "acme.events",
+      "vhost": "/",
+      "destination": "ms-orders.queue",
+      "destination_type": "queue",
+      "routing_key": "infra.health.orders",
+      "arguments": {}
+    },
+    {
+      "source": "acme.events",
+      "vhost": "/",
+      "destination": "ms-shipping.queue",
+      "destination_type": "queue",
+      "routing_key": "orders.created",
+      "arguments": {}
+    },
+    {
+      "source": "acme.events",
+      "vhost": "/",
+      "destination": "ms-shipping.queue",
+      "destination_type": "queue",
+      "routing_key": "infra.health.shipping",
+      "arguments": {}
+    },
+    {
+      "source": "acme.events",
+      "vhost": "/",
+      "destination": "ms-invoicing.queue",
+      "destination_type": "queue",
+      "routing_key": "orders.created",
+      "arguments": {}
+    },
+    {
+      "source": "acme.events",
+      "vhost": "/",
+      "destination": "ms-invoicing.queue",
+      "destination_type": "queue",
+      "routing_key": "infra.health.invoicing",
+      "arguments": {}
+    },
+    {
+      "source": "acme.events",
+      "vhost": "/",
+      "destination": "ms-notification.queue",
+      "destination_type": "queue",
+      "routing_key": "orders.created",
+      "arguments": {}
+    },
+    {
+      "source": "acme.events",
+      "vhost": "/",
+      "destination": "ms-notification.queue",
+      "destination_type": "queue",
+      "routing_key": "infra.health.notification",
+      "arguments": {}
+    }
+  ]
+}

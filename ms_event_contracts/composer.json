@@ -1,0 +1,20 @@
+{
+    "name": "acme_pedidos/ms_event_contracts",
+    "description": "Shared event contracts for ACME microservices",
+    "type": "library",
+    "license": "MIT",
+    "autoload": {
+        "psr-4": {
+            "AcmePedidos\\MsEventContracts\\": "src/"
+        }
+    },
+    "authors": [
+        {
+            "name": "Raycon Lima Batista",
+            "email": "rayconlimabatista18@gmail.com"
+        }
+    ],
+    "require": {
+        "php": "^8.2"
+    }
+}
