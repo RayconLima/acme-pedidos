@@ -19,7 +19,7 @@ services:
         image: nginx:alpine
         restart: unless-stopped
         ports:
-            - "8991:80"
+            - "8994:80"
         volumes:
             - ./:/var/www
             - ./docker/nginx/:/etc/nginx/conf.d/
