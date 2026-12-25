@@ -37,7 +37,8 @@ return [
         'password'  => env('RABBITMQ_PASSWORD', 'guest'),
         'vhost'     => env('RABBITMQ_VHOST', '/'),
         'exchange'  => env('RABBITMQ_EXCHANGE', 'acme.events'),
-        'queue'     => env('RABBITMQ_QUEUE', 'ms-inventory.queue'),
+        'queue'     => env('RABBITMQ_QUEUE', 'ms-invoicing.queue'),
+        'orders_queue' => env('RABBITMQ_ORDERS_QUEUE', 'ms-invoicing.orders.queue'),
     ],
 
 ];

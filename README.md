@@ -12,7 +12,7 @@ O sistema é composto por 5 microserviços e uma camada de infraestrutura compar
 | :--- | :--- | :--- | :--- |
 | **ms-orders** | Gerenciamento de Pedidos (Producer) | 8990 | 5435 |
 | **ms-inventory** | Controle de Estoque | 8989 | 5434 |
-| **ms-shipping** | Logística e Expedição | 8991 | 5436 |
+| **ms-shipping** | Logística e Expedição | 8994 | 5436 |
 | **ms-invoicing** | Emissão de Nota Fiscal | 8992 | 5437 |
 | **ms-notification** | Envio de E-mails/SMS | 8993 | 5438 |
 
@@ -23,36 +23,60 @@ O sistema é composto por 5 microserviços e uma camada de infraestrutura compar
 
 ---
 
-## 🚧 Status do laboratório
-
-| Parte | Situação |
-| :--- | :--- |
-| Infraestrutura (RabbitMQ, rede `acme_network`, PostgreSQL por serviço) | ✅ Pronto |
-| Consumidores com ack manual / nack com requeue | ✅ Pronto |
-| Health check via RPC (`correlation_id` + `reply_to`) | ✅ Pronto |
-| Tabelas `outbox_events` e `processed_events`, contrato `PedidoCriado` | ✅ Modelado |
-| Publicação do Outbox no broker (`PublishOutboxEvents`) | 🚧 Em construção |
-| API de criação de pedidos e consumidores de negócio | 🚧 Próximos passos |
-
----
-
 ## 🔄 Fluxo do Sistema
 
 ### 1. Criação de Pedido (Outbox Pattern)
 O fluxo principal inicia no `ms-orders`:
 
-1.  O cliente cria um pedido.
+1.  O cliente cria um pedido pela API `POST /api/orders` do `ms-orders` (porta 8990).
 2.  O pedido é salvo no banco de dados (`orders` table).
-3.  Atomicamente, um evento `OrderCreated` é salvo na tabela `outbox_events` (Pattern **Transactional Outbox**).
-4.  Um processo em background (`PublishOutboxEvents`) lê a tabela `outbox_events` e publica a mensagem no exchange do RabbitMQ.
+3.  Atomicamente, o evento `pedido.criado.v1` é salvo na tabela `outbox_events` (Pattern **Transactional Outbox**).
+4.  O comando `php artisan app:publish-outbox-events` lê a Outbox e publica no exchange do RabbitMQ, marcando os eventos como publicados somente após a confirmação do broker.
+
+Também estão disponíveis `GET /api/orders` (listagem paginada) e `GET /api/orders/{id}` (detalhe).
+
+Exemplo de criação:
+
+```json
+{
+  "client_id": "c0a80101-0000-4000-8000-000000000001",
+  "items": [
+    {
+      "product_id": "c0a80101-0000-4000-8000-000000000002",
+      "quantity": 2,
+      "unit_price": "50.00"
+    }
+  ]
+}
+```
+
+O comando pode ser executado no container com:
+
+```bash
+docker compose exec app php artisan app:publish-outbox-events
+```
 
 ### 2. Processamento de Eventos
 O RabbitMQ distribui a mensagem para as filas apropriadas baseadas nos *Routing Keys* e *Bindings*.
 
 -   **ms-inventory**: Consome o evento para reservar/baixar o estoque.
 -   **ms-shipping**: Consome o evento para iniciar o processo de expedição.
--   **ms-invoicing**: Consome o evento para emitir a Nota Fiscal.
--   **ms-notification**: Consome o evento para notificar o cliente ("Pedido Recebido").
+-   **ms-invoicing**: Consome o evento e registra uma fatura local.
+-   **ms-notification**: Consome o evento e registra uma notificação pendente.
+
+Os consumidores de negócio usam filas próprias, separadas das filas de health-check RPC:
+
+```bash
+docker compose -f ms-inventory/docker-compose.yml exec app php artisan app:consume-order-created
+docker compose -f ms-invoicing/docker-compose.yml exec app php artisan app:consume-order-created
+docker compose -f ms-notification/docker-compose.yml exec app php artisan app:consume-order-created
+```
+
+O inventory reserva os itens do pedido. O invoicing registra uma fatura local. O notification
+grava uma notificação pendente; o contrato atual contém `cliente_id`, mas não endereço de e-mail,
+então o envio externo ainda não é realizado. Os três consumidores compartilham a coordenação de
+idempotência em `ms_event_contracts`, mantendo a gravação e a reação de negócio em transações dos
+respectivos bancos.
 
 ### 3. Health Check (RPC Pattern)
 Para garantir que a comunicação está funcionando, existe um mecanismo de Health Check via RPC (Request-Reply):
