@@ -47,6 +47,13 @@
       "arguments": {}
     },
     {
+      "name": "ms-inventory.orders.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
       "name": "ms-shipping.queue",
       "vhost": "/",
       "durable": true,
@@ -61,7 +68,21 @@
       "arguments": {}
     },
     {
+      "name": "ms-invoicing.orders.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
       "name": "ms-notification.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "ms-notification.orders.queue",
       "vhost": "/",
       "durable": true,
       "auto_delete": false,
@@ -72,9 +93,9 @@
     {
       "source": "acme.events",
       "vhost": "/",
-      "destination": "ms-inventory.queue",
+      "destination": "ms-inventory.orders.queue",
       "destination_type": "queue",
-      "routing_key": "orders.created",
+      "routing_key": "pedido.criado.v1",
       "arguments": {}
     },
     {
@@ -112,9 +133,9 @@
     {
       "source": "acme.events",
       "vhost": "/",
-      "destination": "ms-invoicing.queue",
+      "destination": "ms-invoicing.orders.queue",
       "destination_type": "queue",
-      "routing_key": "orders.created",
+      "routing_key": "pedido.criado.v1",
       "arguments": {}
     },
     {
@@ -128,9 +149,9 @@
     {
       "source": "acme.events",
       "vhost": "/",
-      "destination": "ms-notification.queue",
+      "destination": "ms-notification.orders.queue",
       "destination_type": "queue",
-      "routing_key": "orders.created",
+      "routing_key": "pedido.criado.v1",
       "arguments": {}
     },
     {

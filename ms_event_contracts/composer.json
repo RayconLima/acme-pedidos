@@ -5,7 +5,7 @@
     "license": "MIT",
     "autoload": {
         "psr-4": {
-            "AcmePedidos\\MsEventContracts\\": "src/"
+            "Acme\\EventContracts\\": "src/"
         }
     },
     "authors": [
@@ -15,6 +15,6 @@
         }
     ],
     "require": {
-        "php": "^8.2"
+        "php": "^8.1"
     }
 }
