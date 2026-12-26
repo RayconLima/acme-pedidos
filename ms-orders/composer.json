@@ -21,6 +21,7 @@
     "autoload": {
         "psr-4": {
             "App\\": "app/",
+            "Acme\\EventContracts\\": "../ms_event_contracts/src/",
             "Database\\Factories\\": "database/factories/",
             "Database\\Seeders\\": "database/seeders/"
         }

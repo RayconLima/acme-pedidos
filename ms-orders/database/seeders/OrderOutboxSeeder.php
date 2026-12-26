@@ -7,6 +7,7 @@ use Illuminate\Database\Seeder;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OutboxEvent;
+use App\Models\Client;
 
 class OrderOutboxSeeder extends Seeder
 {
@@ -33,6 +34,7 @@ class OrderOutboxSeeder extends Seeder
 
             $order = Order::create([
                 'id' => $order_id,
+                'client_id' => Client::query()->orderBy('name')->value('id'),
                 'status' => 'CREATED',
                 'total_amount' => $total,
             ]);

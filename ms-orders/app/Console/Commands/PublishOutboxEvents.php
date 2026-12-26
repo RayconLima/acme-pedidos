@@ -3,41 +3,38 @@
 namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
+use App\Infrastructure\Messaging\RabbitMqEventPublisher;
 use App\Models\OutboxEvent;
+use Illuminate\Support\Facades\DB;
 
 class PublishOutboxEvents extends Command
 {
-    /**
-     * The name and signature of the console command.
-     *
-     * @var string
-     */
     protected $signature = 'app:publish-outbox-events';
+    protected $description = 'Publish pending order events from the transactional outbox';
 
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
-    protected $description = 'Command description';
-
-    /**
-     * Execute the console command.
-     */
-    public function handle()
+    public function handle(RabbitMqEventPublisher $publisher): int
     {
-        OutboxEvent::whereNull('published_at')
-            ->orderBy('created_at')
-            ->limit(50)
-            ->each(function ($event) {
+        $publishedCount = DB::transaction(function () use ($publisher): int {
+            $events = OutboxEvent::whereNull('published_at')
+                ->orderBy('created_at')
+                ->limit(50)
+                ->lockForUpdate()
+                ->get();
 
-                // TODO: Publica no broker
-                // $this->broker->publish(...);
+            if ($events->isEmpty()) {
+                return 0;
+            }
 
-                $event->update([
-                    'published_at' => now(),
-                ]);
-            });
+            $publisher->publish($events->all());
 
+            OutboxEvent::whereIn('id', $events->modelKeys())
+                ->update(['published_at' => now()]);
+
+            return $events->count();
+        });
+
+        $this->info("Published {$publishedCount} outbox event(s).");
+
+        return self::SUCCESS;
     }
 }
