@@ -12,6 +12,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class OrderController extends Controller
@@ -21,14 +22,14 @@ class OrderController extends Controller
     public function index(): JsonResponse
     {
         return OrderResource::collection(
-            Order::with('items')->orderByDesc('created_at')->paginate(20)
+            Order::with(['items', 'client'])->orderByDesc('created_at')->paginate(20)
         )->response();
     }
 
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'client_id' => ['required', 'uuid'],
+            'client_id' => ['required', 'uuid', Rule::exists('clients', 'id')->where('is_active', true)],
             'items' => ['required', 'array', 'min:1'],
             'items.*' => ['required', 'array:product_id,quantity,unit_price'],
             'items.*.product_id' => ['required', 'uuid'],
@@ -105,7 +106,7 @@ class OrderController extends Controller
                 'payload' => $event->toArray(),
             ]);
 
-            return $order->load('items');
+            return $order->load(['items', 'client']);
         });
 
         return OrderResource::make($order)->response()->setStatusCode(201);
@@ -113,6 +114,6 @@ class OrderController extends Controller
 
     public function show(string $order): OrderResource
     {
-        return OrderResource::make(Order::with('items')->findOrFail($order));
+        return OrderResource::make(Order::with(['items', 'client'])->findOrFail($order));
     }
 }

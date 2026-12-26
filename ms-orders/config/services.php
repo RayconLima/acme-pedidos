@@ -39,5 +39,14 @@ return [
         'exchange'  => env('RABBITMQ_EXCHANGE', 'acme.events'),
         'queue'     => env('RABBITMQ_QUEUE', 'ms-orders.queue'),
     ],
+    'order_tracking' => [
+        'timeout' => (int) env('ORDER_TRACKING_TIMEOUT', 2),
+        'services' => [
+            'inventory' => env('INVENTORY_API_URL', 'http://ms-inventory-api'),
+            'shipping' => env('SHIPPING_API_URL', 'http://ms-shipping-api'),
+            'invoicing' => env('INVOICING_API_URL', 'http://ms-invoicing-api'),
+            'notification' => env('NOTIFICATION_API_URL', 'http://ms-notification-api'),
+        ],
+    ],
 
 ];

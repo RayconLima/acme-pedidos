@@ -1,0 +1,729 @@
+import { useState, type FormEvent, type ReactNode } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import type { Client, NewClientInput, NewOrderInput, NewProductInput, Order, Product } from './types'
+
+export type { NewClientInput, NewOrderInput, NewProductInput } from './types'
+
+const TRACKING_STEPS = [
+  { key: 'inventory', name: 'Estoque', detail: 'Reserva dos itens' },
+  { key: 'invoicing', name: 'Faturamento', detail: 'Emissão da fatura' },
+  { key: 'shipping', name: 'Expedição', detail: 'Preparação do envio' },
+  { key: 'notification', name: 'Notificações', detail: 'Aviso ao cliente' },
+] as const
+
+const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
+
+function formatMoney(cents: number): string {
+  return money.format(cents / 100)
+}
+
+function formatDate(value: string): string {
+  return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(value))
+}
+
+function orderTotal(order: Order): number {
+  return order.items.reduce((total, item) => total + item.quantity * item.unitPriceCents, 0)
+}
+
+function PageHeading({
+  eyebrow,
+  title,
+  description,
+  action,
+}: {
+  eyebrow: string
+  title: string
+  description: string
+  action?: ReactNode
+}) {
+  return (
+    <div className="page-heading">
+      <div>
+        <p className="page-eyebrow">{eyebrow}</p>
+        <h1>{title}</h1>
+        <p className="page-description">{description}</p>
+      </div>
+      {action}
+    </div>
+  )
+}
+
+function EmptyState({ title, detail, action }: { title: string; detail: string; action?: ReactNode }) {
+  return (
+    <div className="empty-state">
+      <span className="empty-state-mark" aria-hidden="true">+</span>
+      <h2>{title}</h2>
+      <p>{detail}</p>
+      {action}
+    </div>
+  )
+}
+
+function MetricCard({ label, value, detail, icon }: { label: string; value: string | number; detail: string; icon: string }) {
+  return (
+    <article className="metric-card">
+      <span className={`metric-icon ${icon}`} aria-hidden="true">{icon === 'metric-orders' ? '↗' : icon === 'metric-clients' ? '◎' : '▤'}</span>
+      <p>{label}</p>
+      <strong>{value}</strong>
+      <small>{detail}</small>
+    </article>
+  )
+}
+
+export function DashboardPage({
+  clients,
+  orders,
+  products,
+}: {
+  clients: Client[]
+  orders: Order[]
+  products: Product[]
+}) {
+  return (
+    <>
+      <PageHeading
+        eyebrow="RESUMO DA OPERAÇÃO"
+        title="Visão geral"
+        description="Acompanhe os pedidos e mantenha seus cadastros em ordem."
+      />
+      <section className="metric-grid" aria-label="Resumo">
+        <MetricCard detail="nesta prévia local" icon="metric-orders" label="Pedidos" value={orders.length} />
+        <MetricCard detail="disponíveis para selecionar" icon="metric-clients" label="Clientes" value={clients.length} />
+        <MetricCard detail="no catálogo de demonstração" icon="metric-products" label="Produtos" value={products.length} />
+      </section>
+
+      <div className="dashboard-grid">
+        <section className="content-card recent-orders-card">
+          <div className="card-heading">
+            <div><h2>Pedidos recentes</h2><p>Os passos aguardam confirmação dos serviços.</p></div>
+            <Link className="text-link" to="/pedidos">Ver pedidos</Link>
+          </div>
+          {orders.length === 0 ? (
+            <EmptyState title="Nenhum pedido ainda" detail="Crie um pedido para começar a acompanhar a operação." />
+          ) : (
+            <div className="recent-order-list">
+              {orders.slice(0, 4).map((order) => {
+                const client = clients.find((entry) => entry.id === order.clientId)
+                return (
+                  <Link className="recent-order-row" key={order.id} to={`/pedidos?pedido=${encodeURIComponent(order.reference)}`}>
+                    <span className="order-avatar">{(client?.name ?? 'C').slice(0, 1)}</span>
+                    <span className="recent-order-main">
+                      <strong>{client?.name ?? 'Cliente não cadastrado'}</strong>
+                      <small>{order.reference} · {order.items.map((item) => item.productName).join(', ')}</small>
+                    </span>
+                    <span className="status-chip status-waiting">Aguardando eventos</span>
+                    <strong className="recent-order-total">{formatMoney(orderTotal(order))}</strong>
+                  </Link>
+                )
+              })}
+            </div>
+          )}
+        </section>
+
+        <section className="content-card integrations-card">
+          <div className="card-heading">
+            <div><h2>Serviços</h2><p>Conexão da interface com os serviços.</p></div>
+            <span className="connection-badge">Próxima etapa</span>
+          </div>
+          {TRACKING_STEPS.map((step) => (
+            <div className="integration-row" key={step.key}>
+              <span className="integration-mark" aria-hidden="true">·</span>
+              <span><strong>{step.name}</strong><small>{step.detail}</small></span>
+              <span className="integration-state">API pendente</span>
+            </div>
+          ))}
+        </section>
+      </div>
+    </>
+  )
+}
+
+export function OrdersPage({ clients, orders }: { clients: Client[]; orders: Order[] }) {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const search = searchParams.get('busca') ?? ''
+  const selectedReference = searchParams.get('pedido')
+  const filteredOrders = orders.filter((order) => {
+    const clientName = clients.find((client) => client.id === order.clientId)?.name ?? ''
+    const itemNames = order.items.map((item) => item.productName).join(' ')
+    const query = search.trim().toLocaleLowerCase('pt-BR')
+    return `${order.reference} ${clientName} ${itemNames}`.toLocaleLowerCase('pt-BR').includes(query)
+  })
+  const selectedOrder = filteredOrders.find((order) => order.reference === selectedReference)
+
+  function selectOrder(order: Order) {
+    const next = new URLSearchParams(searchParams)
+    next.set('pedido', order.reference)
+    setSearchParams(next)
+  }
+
+  function submitSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setSearchParams(search ? { busca: search.trim() } : {})
+  }
+
+  return (
+    <>
+      <PageHeading
+        eyebrow="OPERAÇÃO"
+        title="Pedidos"
+        description="Consulte os pedidos e acompanhe as etapas confirmadas pelos serviços."
+      />
+      <section className="orders-workspace">
+        <div className="content-card order-list-card">
+          <div className="order-list-toolbar">
+            <div><h2>Todos os pedidos</h2><span>{filteredOrders.length} registros</span></div>
+            <form className="table-search" onSubmit={submitSearch}>
+              <span aria-hidden="true">⌕</span>
+              <input
+                aria-label="Filtrar pedidos"
+                onChange={(event) => {
+                  const next = new URLSearchParams(searchParams)
+                  if (event.target.value) {
+                    next.set('busca', event.target.value)
+                  } else {
+                    next.delete('busca')
+                  }
+                  setSearchParams(next, { replace: true })
+                }}
+                placeholder="Filtrar por cliente ou produto"
+                value={search}
+              />
+            </form>
+          </div>
+          {filteredOrders.length === 0 ? (
+            <EmptyState title="Nenhum pedido encontrado" detail="Ajuste a busca ou crie um pedido novo." />
+          ) : (
+            <div className="order-table-wrap">
+              <table className="order-table">
+                <thead>
+                  <tr><th>Pedido</th><th>Cliente</th><th>Itens</th><th>Data</th><th>Total</th><th>Status</th></tr>
+                </thead>
+                <tbody>
+                  {filteredOrders.map((order) => {
+                    const client = clients.find((entry) => entry.id === order.clientId)
+                    return (
+                      <tr
+                        className={selectedReference === order.reference ? 'selected' : ''}
+                        key={order.id}
+                      >
+                        <td><button className="table-order-link" onClick={() => selectOrder(order)} type="button">{order.reference}</button></td>
+                        <td>{client?.name ?? 'Cliente não cadastrado'}</td>
+                        <td className="table-items">{order.items.map((item) => item.productName).join(', ')}</td>
+                        <td>{formatDate(order.createdAt)}</td>
+                        <td className="table-total">{formatMoney(orderTotal(order))}</td>
+                        <td><span className="status-chip status-waiting">Aguardando eventos</span></td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <aside className="content-card order-detail-card" aria-label="Detalhes e acompanhamento do pedido">
+          {selectedOrder ? (
+            <OrderDetails clients={clients} order={selectedOrder} />
+          ) : (
+            <EmptyState title="Selecione um pedido" detail="Os dados do pedido e a timeline aparecerão aqui." />
+          )}
+        </aside>
+      </section>
+    </>
+  )
+}
+
+function OrderDetails({ clients, order }: { clients: Client[]; order: Order }) {
+  const client = clients.find((entry) => entry.id === order.clientId)
+
+  return (
+    <div className="order-details">
+      <div className="detail-heading">
+        <div><p className="page-eyebrow">DETALHES</p><h2>{order.reference}</h2></div>
+        <span className="status-chip status-waiting">Aguardando eventos</span>
+      </div>
+      <div className="detail-client">
+        <span className="order-avatar">{(client?.name ?? 'C').slice(0, 1)}</span>
+        <span><strong>{client?.name ?? 'Cliente não cadastrado'}</strong><small>Cliente</small></span>
+        <span className="detail-order-date">{formatDate(order.createdAt)}</span>
+      </div>
+      <h3 className="detail-section-title">Itens do pedido</h3>
+      <div className="detail-items">
+        {order.items.map((item, index) => (
+          <div className="detail-item" key={`${item.productId}-${index}`}>
+            <span className="product-thumbnail" aria-hidden="true">▤</span>
+            <span className="detail-item-copy"><strong>{item.productName}</strong><small>Quantidade: {item.quantity}</small></span>
+            <strong>{formatMoney(item.quantity * item.unitPriceCents)}</strong>
+          </div>
+        ))}
+      </div>
+      <div className="detail-total"><span>Total do pedido</span><strong>{formatMoney(orderTotal(order))}</strong></div>
+
+      <div className="timeline-heading"><h3>Etapas do pedido</h3><span>4 etapas</span></div>
+      <ol className="order-timeline">
+        {TRACKING_STEPS.map((step, index) => (
+          <li key={step.key}>
+            <span className="timeline-node" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+            <span className="timeline-copy"><strong>{step.name}</strong><small>{step.detail}</small></span>
+            <span className="timeline-state">Aguardando evento</span>
+          </li>
+        ))}
+      </ol>
+      <p className="timeline-note">Nenhuma etapa é marcada como concluída antes da confirmação pela API.</p>
+    </div>
+  )
+}
+
+export function NewOrderPage({
+  clients,
+  products,
+  onCreateClient,
+  onCreateProduct,
+  onCreateOrder,
+}: {
+  clients: Client[]
+  products: Product[]
+  onCreateClient: (input: NewClientInput) => Promise<Client>
+  onCreateProduct: (input: NewProductInput) => Product
+  onCreateOrder: (input: NewOrderInput) => Order
+}) {
+  const navigate = useNavigate()
+  const [clientId, setClientId] = useState('')
+  const [lines, setLines] = useState([{ key: 'line-1', productId: '', quantity: 1 }])
+  const [nextLine, setNextLine] = useState(2)
+  const [clientDialogOpen, setClientDialogOpen] = useState(false)
+  const [productDialogLine, setProductDialogLine] = useState<string | null>(null)
+  const selectedProducts = lines.map((line) => products.find((product) => product.id === line.productId))
+  const total = lines.reduce((sum, line, index) => sum + (selectedProducts[index]?.priceCents ?? 0) * line.quantity, 0)
+
+  function updateLine(key: string, changes: Partial<(typeof lines)[number]>) {
+    setLines((current) => current.map((line) => line.key === key ? { ...line, ...changes } : line))
+  }
+
+  function addLine() {
+    setLines((current) => [...current, { key: `line-${nextLine}`, productId: '', quantity: 1 }])
+    setNextLine((current) => current + 1)
+  }
+
+  function submitOrder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const items = lines.flatMap((line) => {
+      const product = products.find((entry) => entry.id === line.productId)
+      return product ? [{
+        productId: product.id,
+        productName: product.name,
+        quantity: line.quantity,
+        unitPriceCents: product.priceCents,
+      }] : []
+    })
+
+    if (!clientId || items.length !== lines.length) {
+      return
+    }
+
+    const order = onCreateOrder({ clientId, items })
+    navigate(`/pedidos?pedido=${encodeURIComponent(order.reference)}`)
+  }
+
+  async function saveClient(input: NewClientInput) {
+    const client = await onCreateClient(input)
+    setClientId(client.id)
+    setClientDialogOpen(false)
+  }
+
+  function saveProduct(input: NewProductInput) {
+    const product = onCreateProduct(input)
+    if (productDialogLine) {
+      updateLine(productDialogLine, { productId: product.id })
+    }
+    setProductDialogLine(null)
+  }
+
+  return (
+    <>
+      <PageHeading
+        eyebrow="NOVO PEDIDO"
+        title="Criar pedido"
+        description="Escolha o cliente e os produtos para montar um novo pedido."
+      />
+      <div className="create-order-layout">
+        <form className="content-card create-order-form" onSubmit={submitOrder}>
+          <section className="form-section">
+            <div className="form-section-heading"><span>01</span><div><h2>Cliente</h2><p>Selecione quem está fazendo o pedido.</p></div></div>
+            <div className="select-with-action">
+              <label className="field-label" htmlFor="order-client">Cliente</label>
+              <select id="order-client" onChange={(event) => setClientId(event.target.value)} required value={clientId}>
+                <option value="">Selecione um cliente</option>
+                {clients.map((client) => <option key={client.id} value={client.id}>{client.name} · {client.email}</option>)}
+              </select>
+              <button className="button button-light" onClick={() => setClientDialogOpen(true)} type="button">+ Cadastrar cliente</button>
+            </div>
+          </section>
+
+          <section className="form-section">
+            <div className="form-section-heading"><span>02</span><div><h2>Produtos</h2><p>Escolha pelo nome; preço vem do catálogo.</p></div></div>
+            <div className="order-line-editor">
+              {lines.map((line, index) => {
+                const product = products.find((entry) => entry.id === line.productId)
+                return (
+                  <fieldset className="order-line-row" key={line.key}>
+                    <legend>Item {index + 1}</legend>
+                    <div className="order-product-select">
+                      <label className="field-label" htmlFor={`line-product-${line.key}`}>Produto</label>
+                      <select
+                        id={`line-product-${line.key}`}
+                        onChange={(event) => updateLine(line.key, { productId: event.target.value })}
+                        required
+                        value={line.productId}
+                      >
+                        <option value="">Selecione um produto</option>
+                        {products.map((entry) => (
+                          <option key={entry.id} value={entry.id}>{entry.name} · {formatMoney(entry.priceCents)}</option>
+                        ))}
+                      </select>
+                      {product && <small className="stock-hint">{product.stock} unidades disponíveis</small>}
+                    </div>
+                    <div className="quantity-field">
+                      <label className="field-label" htmlFor={`line-quantity-${line.key}`}>Quantidade</label>
+                      <input
+                        id={`line-quantity-${line.key}`}
+                        min="1"
+                        onChange={(event) => updateLine(line.key, { quantity: Number(event.target.value) })}
+                        required
+                        type="number"
+                        value={line.quantity}
+                      />
+                    </div>
+                    <div className="line-price">
+                      <span className="field-label">Preço unitário</span>
+                      <strong>{product ? formatMoney(product.priceCents) : '—'}</strong>
+                    </div>
+                    {lines.length > 1 && (
+                      <button
+                        aria-label={`Remover item ${index + 1}`}
+                        className="icon-button remove-line"
+                        onClick={() => setLines((current) => current.filter((entry) => entry.key !== line.key))}
+                        type="button"
+                      >×</button>
+                    )}
+                    <button className="inline-create-link" onClick={() => setProductDialogLine(line.key)} type="button">
+                      Produto não encontrado? <strong>Cadastre aqui</strong>
+                    </button>
+                  </fieldset>
+                )
+              })}
+            </div>
+            <button className="button button-light add-order-line" onClick={addLine} type="button">+ Adicionar produto</button>
+          </section>
+          <div className="create-order-footer">
+            <Link className="button button-ghost" to="/pedidos">Cancelar</Link>
+            <div className="create-order-submit">
+              <span>Total estimado <strong>{formatMoney(total)}</strong></span>
+              <button className="button button-primary" type="submit">Criar pedido <span aria-hidden="true">→</span></button>
+            </div>
+          </div>
+        </form>
+        <aside className="content-card order-help-card">
+          <span className="help-card-icon" aria-hidden="true">✓</span>
+          <h2>Pedido, passo a passo</h2>
+          <p>O nome e o preço do produto são guardados nos itens do pedido nesta prévia.</p>
+          <ul>
+            <li>Selecione o cliente pelo nome.</li>
+            <li>O preço vem do produto selecionado.</li>
+            <li>Acompanhe eventos confirmados na lista de pedidos.</li>
+          </ul>
+          <p className="help-card-footnote">Este formulário ainda não envia dados ao backend.</p>
+        </aside>
+      </div>
+      {clientDialogOpen && (
+        <ClientDialog onClose={() => setClientDialogOpen(false)} onSave={saveClient} />
+      )}
+      {productDialogLine && (
+        <ProductDialog onClose={() => setProductDialogLine(null)} onSave={saveProduct} />
+      )}
+    </>
+  )
+}
+
+function DialogFrame({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+  return (
+    <div className="dialog-backdrop">
+      <section aria-labelledby="dialog-title" aria-modal="true" className="dialog-card" role="dialog">
+        <div className="dialog-heading">
+          <div><p className="page-eyebrow">CADASTRO RÁPIDO</p><h2 id="dialog-title">{title}</h2></div>
+          <button aria-label="Fechar" className="icon-button" onClick={onClose} type="button">×</button>
+        </div>
+        {children}
+      </section>
+    </div>
+  )
+}
+
+function ClientDialog({
+  client,
+  onSave,
+  onClose,
+}: {
+  client?: Client
+  onSave: (input: NewClientInput) => Promise<void>
+  onClose: () => void
+}) {
+  const [name, setName] = useState(client?.name ?? '')
+  const [email, setEmail] = useState(client?.email ?? '')
+  const [error, setError] = useState('')
+  const [isSaving, setIsSaving] = useState(false)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    setIsSaving(true)
+    try {
+      await onSave({ name: name.trim(), email: email.trim() })
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Não foi possível salvar o cliente.')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  return (
+    <DialogFrame onClose={onClose} title={client ? 'Editar cliente' : 'Novo cliente'}>
+      <form className="dialog-form" onSubmit={submit}>
+        <label className="field-label" htmlFor="new-client-name">Nome completo</label>
+        <input autoFocus id="new-client-name" onChange={(event) => setName(event.target.value)} placeholder="Ex.: Marina Costa" required value={name} />
+        <label className="field-label" htmlFor="new-client-email">E-mail</label>
+        <input id="new-client-email" onChange={(event) => setEmail(event.target.value)} placeholder="nome@exemplo.com" required type="email" value={email} />
+        {error && <p className="error-banner" role="alert">{error}</p>}
+        <div className="dialog-actions"><button className="button button-ghost" disabled={isSaving} onClick={onClose} type="button">Cancelar</button><button className="button button-primary" disabled={isSaving} type="submit">{isSaving ? 'Salvando…' : 'Salvar cliente'}</button></div>
+      </form>
+    </DialogFrame>
+  )
+}
+
+function ProductDialog({ onSave, onClose }: { onSave: (input: NewProductInput) => void; onClose: () => void }) {
+  const [name, setName] = useState('')
+  const [price, setPrice] = useState('')
+  const [stock, setStock] = useState('1')
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    onSave({
+      name: name.trim(),
+      priceCents: Math.round(Number(price) * 100),
+      stock: Number(stock),
+    })
+  }
+
+  return (
+    <DialogFrame onClose={onClose} title="Novo produto">
+      <form className="dialog-form" onSubmit={submit}>
+        <label className="field-label" htmlFor="new-product-name">Nome do produto</label>
+        <input autoFocus id="new-product-name" onChange={(event) => setName(event.target.value)} placeholder="Ex.: Suporte para notebook" required value={name} />
+        <label className="field-label" htmlFor="new-product-price">Preço (R$)</label>
+        <input id="new-product-price" min="0.01" onChange={(event) => setPrice(event.target.value)} required step="0.01" type="number" value={price} />
+        <label className="field-label" htmlFor="new-product-stock">Estoque inicial</label>
+        <input id="new-product-stock" min="0" onChange={(event) => setStock(event.target.value)} required step="1" type="number" value={stock} />
+        <div className="dialog-actions"><button className="button button-ghost" onClick={onClose} type="button">Cancelar</button><button className="button button-primary" type="submit">Salvar produto</button></div>
+      </form>
+    </DialogFrame>
+  )
+}
+
+export function ClientPage({
+  clients,
+  error,
+  isLoading,
+  onArchiveClient,
+  onCreateClient,
+  onReload,
+  onRestoreClient,
+  onUpdateClient,
+}: {
+  clients: Client[]
+  error: string
+  isLoading: boolean
+  onArchiveClient: (clientId: string) => Promise<Client>
+  onCreateClient: (input: NewClientInput) => Promise<Client>
+  onReload: () => void
+  onRestoreClient: (clientId: string) => Promise<Client>
+  onUpdateClient: (clientId: string, input: NewClientInput) => Promise<Client>
+}) {
+  const [dialogClient, setDialogClient] = useState<Client | null | undefined>(undefined)
+  const [clientToArchive, setClientToArchive] = useState<Client | null>(null)
+  const [operationError, setOperationError] = useState('')
+  const [busyClientId, setBusyClientId] = useState('')
+  const [showArchived, setShowArchived] = useState(false)
+  const [search, setSearch] = useState('')
+  const activeClients = clients.filter((client) => client.is_active)
+  const archivedClients = clients.filter((client) => !client.is_active)
+  const currentClients = showArchived ? archivedClients : activeClients
+  const filteredClients = currentClients.filter((client) => `${client.name} ${client.email}`.toLocaleLowerCase('pt-BR').includes(search.toLocaleLowerCase('pt-BR')))
+
+  async function saveClient(input: NewClientInput) {
+    if (dialogClient) {
+      await onUpdateClient(dialogClient.id, input)
+    } else {
+      await onCreateClient(input)
+    }
+    setDialogClient(undefined)
+  }
+
+  async function archiveSelectedClient() {
+    if (!clientToArchive) {
+      return
+    }
+
+    setBusyClientId(clientToArchive.id)
+    setOperationError('')
+    try {
+      await onArchiveClient(clientToArchive.id)
+      setClientToArchive(null)
+    } catch (requestError) {
+      setOperationError(requestError instanceof Error ? requestError.message : 'Não foi possível arquivar o cliente.')
+    } finally {
+      setBusyClientId('')
+    }
+  }
+
+  async function restoreSelectedClient(client: Client) {
+    setBusyClientId(client.id)
+    setOperationError('')
+    try {
+      await onRestoreClient(client.id)
+    } catch (requestError) {
+      setOperationError(requestError instanceof Error ? requestError.message : 'Não foi possível reativar o cliente.')
+    } finally {
+      setBusyClientId('')
+    }
+  }
+
+  return (
+    <>
+      <PageHeading
+        eyebrow="CADASTROS"
+        title="Clientes"
+        description="Gerencie os clientes vinculados aos pedidos."
+        action={<button className="button button-primary" onClick={() => setDialogClient(null)} type="button"><span aria-hidden="true">+</span> Novo cliente</button>}
+      />
+      <section className="content-card catalog-card">
+        <div className="catalog-toolbar">
+          <div><h2>{showArchived ? 'Clientes arquivados' : 'Clientes ativos'}</h2><span>{filteredClients.length} de {showArchived ? archivedClients.length : activeClients.length}</span></div>
+          <div className="table-search"><span aria-hidden="true">⌕</span><input aria-label="Buscar clientes" onChange={(event) => setSearch(event.target.value)} placeholder="Buscar cliente" value={search} /></div>
+        </div>
+        <div className="client-list-tabs" role="tablist" aria-label="Filtrar clientes">
+          <button aria-selected={!showArchived} className={!showArchived ? 'selected' : ''} onClick={() => setShowArchived(false)} role="tab" type="button">Ativos <span>{activeClients.length}</span></button>
+          <button aria-selected={showArchived} className={showArchived ? 'selected' : ''} onClick={() => setShowArchived(true)} role="tab" type="button">Arquivados <span>{archivedClients.length}</span></button>
+        </div>
+        {(error || operationError) && <p className="error-banner" role="alert">{operationError || error}</p>}
+        {error && clients.length === 0 && (
+          <div className="client-load-error"><button className="button button-light" onClick={onReload} type="button">Tentar novamente</button></div>
+        )}
+        {isLoading ? (
+          <p className="client-loading" role="status">Carregando clientes…</p>
+        ) : error && clients.length === 0 ? null : filteredClients.length === 0 ? (
+          <EmptyState
+            title={showArchived ? 'Nenhum cliente arquivado' : 'Nenhum cliente encontrado'}
+            detail={showArchived ? 'Clientes arquivados aparecem aqui e podem ser reativados.' : 'Cadastre um cliente ou altere os termos da busca.'}
+          />
+        ) : (
+          <div className="catalog-table-wrap"><table className="catalog-table">
+            <thead><tr><th>Cliente</th><th>E-mail</th><th>Cadastro</th><th>Ações</th></tr></thead>
+            <tbody>{filteredClients.map((client) => (
+              <tr key={client.id}>
+                <td><span className="customer-cell"><span className="order-avatar">{client.name.slice(0, 1)}</span><strong>{client.name}</strong></span></td>
+                <td>{client.email}</td>
+                <td><span className={`status-chip ${client.is_active ? 'status-neutral' : 'status-waiting'}`}>{client.is_active ? 'Ativo' : 'Arquivado'}</span></td>
+                <td><div className="client-row-actions">
+                  {client.is_active ? (
+                    <>
+                      <button className="row-action" onClick={() => setDialogClient(client)} type="button">Editar</button>
+                      <button className="row-action archive-action" onClick={() => { setOperationError(''); setClientToArchive(client) }} type="button">Arquivar</button>
+                    </>
+                  ) : (
+                    <button className="row-action" disabled={busyClientId === client.id} onClick={() => void restoreSelectedClient(client)} type="button">
+                      {busyClientId === client.id ? 'Reativando…' : 'Reativar'}
+                    </button>
+                  )}
+                </div></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </section>
+      {dialogClient !== undefined && (
+        <ClientDialog
+          client={dialogClient ?? undefined}
+          onClose={() => setDialogClient(undefined)}
+          onSave={saveClient}
+        />
+      )}
+      {clientToArchive && (
+        <DialogFrame onClose={() => setClientToArchive(null)} title="Arquivar cliente">
+          <p className="archive-confirm-copy">
+            {clientToArchive.name} não poderá ser selecionado em novos pedidos. O histórico e os pedidos existentes serão mantidos.
+          </p>
+          {operationError && <p className="error-banner" role="alert">{operationError}</p>}
+          <div className="dialog-actions">
+            <button className="button button-ghost" disabled={busyClientId === clientToArchive.id} onClick={() => setClientToArchive(null)} type="button">Cancelar</button>
+            <button className="button button-danger" disabled={busyClientId === clientToArchive.id} onClick={() => void archiveSelectedClient()} type="button">
+              {busyClientId === clientToArchive.id ? 'Arquivando…' : 'Arquivar cliente'}
+            </button>
+          </div>
+        </DialogFrame>
+      )}
+    </>
+  )
+}
+
+export function ProductPage({
+  products,
+  onCreateProduct,
+}: {
+  products: Product[]
+  onCreateProduct: (input: NewProductInput) => Product
+}) {
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const filteredProducts = products.filter((product) => product.name.toLocaleLowerCase('pt-BR').includes(search.toLocaleLowerCase('pt-BR')))
+
+  return (
+    <>
+      <PageHeading
+        eyebrow="CATÁLOGO"
+        title="Produtos"
+        description="Mantenha o catálogo e os preços usados nos pedidos."
+        action={<button className="button button-primary" onClick={() => setDialogOpen(true)} type="button"><span aria-hidden="true">+</span> Novo produto</button>}
+      />
+      <section className="content-card catalog-card">
+        <div className="catalog-toolbar">
+          <div><h2>Todos os produtos</h2><span>{filteredProducts.length} produtos</span></div>
+          <div className="table-search"><span aria-hidden="true">⌕</span><input aria-label="Buscar produtos" onChange={(event) => setSearch(event.target.value)} placeholder="Buscar produto" value={search} /></div>
+        </div>
+        {filteredProducts.length === 0 ? (
+          <EmptyState title="Nenhum produto encontrado" detail="Cadastre um produto ou altere os termos da busca." />
+        ) : (
+          <div className="catalog-table-wrap"><table className="catalog-table">
+            <thead><tr><th>Produto</th><th>Preço</th><th>Estoque</th><th>Status</th></tr></thead>
+            <tbody>{filteredProducts.map((product) => (
+              <tr key={product.id}><td><span className="product-cell"><span className="product-thumbnail" aria-hidden="true">▤</span><strong>{product.name}</strong></span></td><td className="table-total">{formatMoney(product.priceCents)}</td><td>{product.stock} un.</td><td><span className={`status-chip ${product.stock > 0 ? 'status-neutral' : 'status-empty'}`}>{product.stock > 0 ? 'Disponível' : 'Sem estoque'}</span></td></tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </section>
+      {dialogOpen && <ProductDialog onClose={() => setDialogOpen(false)} onSave={(input) => { onCreateProduct(input); setDialogOpen(false) }} />}
+    </>
+  )
+}
+
+export function ServicePage({ service }: { service: string }) {
+  return (
+    <>
+      <PageHeading eyebrow="OPERAÇÃO" title={service} description={`Acompanhe as atualizações de ${service.toLocaleLowerCase('pt-BR')} quando o serviço estiver conectado.`} />
+      <section className="content-card service-placeholder">
+        <span className="service-placeholder-icon" aria-hidden="true">↗</span>
+        <div><h2>Integração em preparação</h2><p>Esta tela está pronta para receber os eventos de {service.toLocaleLowerCase('pt-BR')}. Nenhum status é exibido até a API confirmar o processamento.</p></div>
+        <span className="status-chip status-waiting">Aguardando integração</span>
+      </section>
+    </>
+  )
+}

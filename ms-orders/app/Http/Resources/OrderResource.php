@@ -12,6 +12,11 @@ class OrderResource extends JsonResource
         return [
             'id' => $this->id,
             'client_id' => $this->client_id,
+            'client' => $this->whenLoaded('client', fn () => $this->client ? [
+                'id' => $this->client->id,
+                'name' => $this->client->name,
+                'email' => $this->client->email,
+            ] : null),
             'status' => $this->status,
             'total_amount' => $this->total_amount,
             'items' => $this->items->map(fn ($item) => [
