@@ -1,4 +1,4 @@
-import type { Client, NewClientInput } from './types'
+import type { Client, NewClientInput, NewProductInput, Product } from './types'
 
 export type ServiceState = 'pending' | 'completed' | 'failed' | 'unavailable'
 export type ServiceName = 'inventory' | 'shipping' | 'invoicing' | 'notification'
@@ -64,6 +64,32 @@ export async function getClients(includeArchived = false, signal?: AbortSignal):
   return body.data
 }
 
+export async function getProducts(signal?: AbortSignal): Promise<Product[]> {
+  const response = await fetch(`${API_BASE_URL}/products`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  const body = await readJson(response)
+
+  if (!response.ok) {
+    throw new ApiError(getResponseMessage(body), response.status)
+  }
+
+  if (!isRecord(body) || !Array.isArray(body.data) || !body.data.every(isApiProduct)) {
+    throw new ApiError('A API retornou produtos em formato inválido.', response.status)
+  }
+
+  return body.data.map(toProduct)
+}
+
+export function createProduct(input: NewProductInput): Promise<Product> {
+  return requestProduct('/products', 'POST', {
+    name: input.name,
+    price: (input.priceCents / 100).toFixed(2),
+    stock: input.stock,
+  })
+}
+
 export function createClient(input: NewClientInput): Promise<Client> {
   return requestClient('/clients', 'POST', input)
 }
@@ -88,6 +114,31 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.status = status
   }
+}
+
+interface ProductInput {
+  name: string
+  price: string
+  stock: number
+}
+
+async function requestProduct(path: string, method: string, product: ProductInput): Promise<Product> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method,
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(product),
+  })
+  const body = await readJson(response)
+
+  if (!response.ok) {
+    throw new ApiError(getResponseMessage(body), response.status)
+  }
+
+  if (!isRecord(body) || !isApiProduct(body.data)) {
+    throw new ApiError('A API retornou um produto em formato inválido.', response.status)
+  }
+
+  return toProduct(body.data)
 }
 
 async function requestClient(path: string, method: string, input?: NewClientInput): Promise<Client> {
@@ -214,6 +265,23 @@ function isClient(value: unknown): value is Client {
     && typeof value.email === 'string'
     && typeof value.is_active === 'boolean'
     && typeof value.created_at === 'string'
+}
+
+function isApiProduct(value: unknown): value is { id: string; name: string; price: string; stock: number } {
+  return isRecord(value)
+    && typeof value.id === 'string'
+    && typeof value.name === 'string'
+    && typeof value.price === 'string'
+    && typeof value.stock === 'number'
+}
+
+function toProduct(value: { id: string; name: string; price: string; stock: number }): Product {
+  return {
+    id: value.id,
+    name: value.name,
+    priceCents: Math.round(Number(value.price) * 100),
+    stock: value.stock,
+  }
 }
 
 function isServiceStatus(value: unknown, service: ServiceName): value is ServiceStatus {
