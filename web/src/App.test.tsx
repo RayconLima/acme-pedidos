@@ -2,7 +2,7 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { DEMO_CLIENTS } from './demoData'
+import { DEMO_CLIENTS, DEMO_PRODUCTS } from './demoData'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -15,11 +15,13 @@ describe('Acme Pedidos interface', () => {
   let nextId: number
   let fetchMock: ReturnType<typeof vi.fn>
   let mockClients: typeof DEMO_CLIENTS
+  let mockProducts: typeof DEMO_PRODUCTS
   let rejectClientCreate: boolean
 
   beforeEach(() => {
     nextId = 0
     mockClients = DEMO_CLIENTS.map((client) => ({ ...client }))
+    mockProducts = DEMO_PRODUCTS.map((product) => ({ ...product }))
     rejectClientCreate = false
     window.history.replaceState({}, '', '/visao-geral')
     vi.stubGlobal('crypto', { randomUUID: () => `local-id-${++nextId}` })
@@ -29,6 +31,17 @@ describe('Acme Pedidos interface', () => {
 
       if (method === 'GET' && path.startsWith('/api/clients')) {
         return jsonResponse({ data: mockClients })
+      }
+
+      if (method === 'GET' && path === '/api/products') {
+        return jsonResponse({
+          data: mockProducts.map((product) => ({
+            id: product.id,
+            name: product.name,
+            price: (product.priceCents / 100).toFixed(2),
+            stock: product.stock,
+          })),
+        })
       }
 
       if (method === 'POST' && path === '/api/clients') {
@@ -48,6 +61,23 @@ describe('Acme Pedidos interface', () => {
         }
         mockClients.push(client)
         return jsonResponse({ data: client }, 201)
+      }
+
+      if (method === 'POST' && path === '/api/products') {
+        const inputProduct = JSON.parse(String(init?.body)) as { name: string; price: string; stock: number }
+        const product = {
+          id: `product-id-${mockProducts.length + 1}`,
+          name: inputProduct.name,
+          price: inputProduct.price,
+          stock: inputProduct.stock,
+        }
+        mockProducts.push({
+          id: product.id,
+          name: product.name,
+          priceCents: Math.round(Number(product.price) * 100),
+          stock: product.stock,
+        })
+        return jsonResponse({ data: product }, 201)
       }
 
       if (method === 'PATCH' && path.endsWith('/restore')) {
@@ -135,12 +165,29 @@ describe('Acme Pedidos interface', () => {
     const dialog = screen.getByRole('dialog')
     await user.type(within(dialog).getByLabelText('Nome do produto'), 'Suporte para notebook')
     await user.type(within(dialog).getByLabelText('Preço (R$)'), '49.90')
-    await user.type(within(dialog).getByLabelText('Estoque inicial'), '7')
+    const stockField = within(dialog).getByLabelText('Estoque inicial')
+    await user.clear(stockField)
+    await user.type(stockField, '7')
     await user.click(within(dialog).getByRole('button', { name: 'Salvar produto' }))
 
     expect(screen.getByRole('option', { name: /Suporte para notebook/ })).toBeInTheDocument()
-    expect(screen.getByLabelText('Produto')).toHaveValue('local-id-1')
+    expect(screen.getByLabelText('Produto')).toHaveValue('product-id-4')
     expect(screen.getAllByText(/49,90/).length).toBeGreaterThan(0)
+    expect(fetchMock).toHaveBeenCalledWith('/api/products', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ name: 'Suporte para notebook', price: '49.90', stock: 7 }),
+    }))
+  })
+
+  it('loads persistent products in the product catalog', async () => {
+    window.history.replaceState({}, '', '/produtos')
+    render(<App />)
+
+    expect(await screen.findByText('Teclado mecânico')).toBeInTheDocument()
+    expect(screen.getByText('18 un.')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith('/api/products', expect.objectContaining({
+      headers: { Accept: 'application/json' },
+    }))
   })
 
   it('adds a client from the client registry using name and email', async () => {

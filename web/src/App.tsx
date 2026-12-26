@@ -23,11 +23,13 @@ import {
 import {
   archiveClient as archiveClientRequest,
   createClient as createClientRequest,
+  createProduct as createProductRequest,
   getClients,
+  getProducts,
   restoreClient as restoreClientRequest,
   updateClient as updateClientRequest,
 } from './api'
-import { DEMO_ORDERS, DEMO_PRODUCTS } from './demoData'
+import { DEMO_ORDERS } from './demoData'
 import type { Client, Order, Product } from './types'
 import './App.css'
 
@@ -75,11 +77,17 @@ function AppShell({
   clientsLoading,
   clientsError,
   onRetryClients,
+  productsLoading,
+  productsError,
+  onRetryProducts,
 }: {
   orderCount: number
   clientsLoading: boolean
   clientsError: string
   onRetryClients: () => void
+  productsLoading: boolean
+  productsError: string
+  onRetryProducts: () => void
 }) {
   const location = useLocation()
   const navigate = useNavigate()
@@ -185,13 +193,19 @@ function AppShell({
         <main className="page-content">
           <div className="preview-notice" role="note">
             <span className="preview-notice-icon" aria-hidden="true">i</span>
-            <p><strong>{clientsLoading ? 'Carregando clientes.' : clientsError ? 'Cadastro de clientes indisponível.' : 'Clientes conectados à API.'}</strong> Pedidos e produtos ainda são exemplos locais.
+            <p><strong>{clientsLoading ? 'Carregando clientes.' : clientsError ? 'Cadastro de clientes indisponível.' : 'Clientes conectados à API.'}</strong> <strong>{productsLoading ? 'Carregando produtos.' : productsError ? 'Catálogo indisponível.' : 'Produtos conectados à API.'}</strong> Pedidos ainda são exemplos locais.
               A timeline só avança após confirmação dos eventos.</p>
           </div>
           {clientsError && location.pathname !== '/clientes' && (
             <div className="client-load-error" role="alert">
               <span>{clientsError}</span>
               <button className="button button-light" onClick={onRetryClients} type="button">Tentar novamente</button>
+            </div>
+          )}
+          {productsError && location.pathname !== '/produtos' && (
+            <div className="client-load-error" role="alert">
+              <span>{productsError}</span>
+              <button className="button button-light" onClick={onRetryProducts} type="button">Tentar novamente</button>
             </div>
           )}
           <Outlet />
@@ -206,7 +220,10 @@ function AppRoutes() {
   const [clientsLoading, setClientsLoading] = useState(true)
   const [clientsError, setClientsError] = useState('')
   const [clientsRetry, setClientsRetry] = useState(0)
-  const [products, setProducts] = useState<Product[]>(DEMO_PRODUCTS)
+  const [products, setProducts] = useState<Product[]>([])
+  const [productsLoading, setProductsLoading] = useState(true)
+  const [productsError, setProductsError] = useState('')
+  const [productsRetry, setProductsRetry] = useState(0)
   const [orders, setOrders] = useState<Order[]>(DEMO_ORDERS)
 
   useEffect(() => {
@@ -228,10 +245,35 @@ function AppRoutes() {
     return () => controller.abort()
   }, [clientsRetry])
 
+  useEffect(() => {
+    const controller = new AbortController()
+
+    void getProducts(controller.signal)
+      .then(setProducts)
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setProductsError(error instanceof Error ? error.message : 'Não foi possível carregar os produtos.')
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setProductsLoading(false)
+        }
+      })
+
+    return () => controller.abort()
+  }, [productsRetry])
+
   function retryClients() {
     setClientsLoading(true)
     setClientsError('')
     setClientsRetry((current) => current + 1)
+  }
+
+  function retryProducts() {
+    setProductsLoading(true)
+    setProductsError('')
+    setProductsRetry((current) => current + 1)
   }
 
   async function createClient(input: NewClientInput): Promise<Client> {
@@ -260,9 +302,9 @@ function AppRoutes() {
     return client
   }
 
-  function createProduct(input: NewProductInput): Product {
-    const product = { ...input, id: crypto.randomUUID() }
-    setProducts((current) => [...current, product])
+  async function createProduct(input: NewProductInput): Promise<Product> {
+    const product = await createProductRequest(input)
+    setProducts((current) => [...current, product].sort((left, right) => left.name.localeCompare(right.name, 'pt-BR')))
     return product
   }
 
@@ -290,7 +332,10 @@ function AppRoutes() {
             clientsError={clientsError}
             clientsLoading={clientsLoading}
             onRetryClients={retryClients}
+            onRetryProducts={retryProducts}
             orderCount={orders.length}
+            productsError={productsError}
+            productsLoading={productsLoading}
           />
         }
       >
@@ -304,6 +349,9 @@ function AppRoutes() {
               onCreateClient={createClient}
               onCreateOrder={createOrder}
               onCreateProduct={createProduct}
+              onRetryProducts={retryProducts}
+              productsError={productsError}
+              productsLoading={productsLoading}
               products={products}
             />
           }
@@ -324,7 +372,18 @@ function AppRoutes() {
           }
           path="/clientes"
         />
-        <Route element={<ProductPage onCreateProduct={createProduct} products={products} />} path="/produtos" />
+        <Route
+          element={
+            <ProductPage
+              error={productsError}
+              isLoading={productsLoading}
+              onCreateProduct={createProduct}
+              onReload={retryProducts}
+              products={products}
+            />
+          }
+          path="/produtos"
+        />
         <Route element={<ServicePage service="Expedição" />} path="/expedicao" />
         <Route element={<ServicePage service="Notificações" />} path="/notificacoes" />
         <Route element={<Navigate replace to="/visao-geral" />} path="*" />

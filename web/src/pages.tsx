@@ -89,7 +89,7 @@ export function DashboardPage({
       <section className="metric-grid" aria-label="Resumo">
         <MetricCard detail="nesta prévia local" icon="metric-orders" label="Pedidos" value={orders.length} />
         <MetricCard detail="disponíveis para selecionar" icon="metric-clients" label="Clientes" value={clients.length} />
-        <MetricCard detail="no catálogo de demonstração" icon="metric-products" label="Produtos" value={products.length} />
+        <MetricCard detail="no catálogo" icon="metric-products" label="Produtos" value={products.length} />
       </section>
 
       <div className="dashboard-grid">
@@ -280,12 +280,18 @@ export function NewOrderPage({
   onCreateClient,
   onCreateProduct,
   onCreateOrder,
+  productsError,
+  productsLoading,
+  onRetryProducts,
 }: {
   clients: Client[]
   products: Product[]
   onCreateClient: (input: NewClientInput) => Promise<Client>
-  onCreateProduct: (input: NewProductInput) => Product
+  onCreateProduct: (input: NewProductInput) => Promise<Product>
   onCreateOrder: (input: NewOrderInput) => Order
+  productsError: string
+  productsLoading: boolean
+  onRetryProducts: () => void
 }) {
   const navigate = useNavigate()
   const [clientId, setClientId] = useState('')
@@ -331,12 +337,13 @@ export function NewOrderPage({
     setClientDialogOpen(false)
   }
 
-  function saveProduct(input: NewProductInput) {
-    const product = onCreateProduct(input)
+  async function saveProduct(input: NewProductInput): Promise<Product> {
+    const product = await onCreateProduct(input)
     if (productDialogLine) {
       updateLine(productDialogLine, { productId: product.id })
     }
     setProductDialogLine(null)
+    return product
   }
 
   return (
@@ -362,6 +369,12 @@ export function NewOrderPage({
 
           <section className="form-section">
             <div className="form-section-heading"><span>02</span><div><h2>Produtos</h2><p>Escolha pelo nome; preço vem do catálogo.</p></div></div>
+            {productsLoading && <p className="client-loading" role="status">Carregando produtos…</p>}
+            {productsError && (
+              <p className="error-banner" role="alert">
+                {productsError} <button className="row-action" onClick={onRetryProducts} type="button">Tentar novamente</button>
+              </p>
+            )}
             <div className="order-line-editor">
               {lines.map((line, index) => {
                 const product = products.find((entry) => entry.id === line.productId)
@@ -500,18 +513,28 @@ function ClientDialog({
   )
 }
 
-function ProductDialog({ onSave, onClose }: { onSave: (input: NewProductInput) => void; onClose: () => void }) {
+function ProductDialog({ onSave, onClose }: { onSave: (input: NewProductInput) => Promise<Product>; onClose: () => void }) {
   const [name, setName] = useState('')
   const [price, setPrice] = useState('')
   const [stock, setStock] = useState('1')
+  const [error, setError] = useState('')
+  const [isSaving, setIsSaving] = useState(false)
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    onSave({
-      name: name.trim(),
-      priceCents: Math.round(Number(price) * 100),
-      stock: Number(stock),
-    })
+    setError('')
+    setIsSaving(true)
+    try {
+      await onSave({
+        name: name.trim(),
+        priceCents: Math.round(Number(price) * 100),
+        stock: Number(stock),
+      })
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Não foi possível salvar o produto.')
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   return (
@@ -523,7 +546,8 @@ function ProductDialog({ onSave, onClose }: { onSave: (input: NewProductInput) =
         <input id="new-product-price" min="0.01" onChange={(event) => setPrice(event.target.value)} required step="0.01" type="number" value={price} />
         <label className="field-label" htmlFor="new-product-stock">Estoque inicial</label>
         <input id="new-product-stock" min="0" onChange={(event) => setStock(event.target.value)} required step="1" type="number" value={stock} />
-        <div className="dialog-actions"><button className="button button-ghost" onClick={onClose} type="button">Cancelar</button><button className="button button-primary" type="submit">Salvar produto</button></div>
+        {error && <p className="error-banner" role="alert">{error}</p>}
+        <div className="dialog-actions"><button className="button button-ghost" disabled={isSaving} onClick={onClose} type="button">Cancelar</button><button className="button button-primary" disabled={isSaving} type="submit">{isSaving ? 'Salvando…' : 'Salvar produto'}</button></div>
       </form>
     </DialogFrame>
   )
@@ -678,9 +702,15 @@ export function ClientPage({
 export function ProductPage({
   products,
   onCreateProduct,
+  error,
+  isLoading,
+  onReload,
 }: {
   products: Product[]
-  onCreateProduct: (input: NewProductInput) => Product
+  onCreateProduct: (input: NewProductInput) => Promise<Product>
+  error: string
+  isLoading: boolean
+  onReload: () => void
 }) {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [search, setSearch] = useState('')
@@ -699,7 +729,13 @@ export function ProductPage({
           <div><h2>Todos os produtos</h2><span>{filteredProducts.length} produtos</span></div>
           <div className="table-search"><span aria-hidden="true">⌕</span><input aria-label="Buscar produtos" onChange={(event) => setSearch(event.target.value)} placeholder="Buscar produto" value={search} /></div>
         </div>
-        {filteredProducts.length === 0 ? (
+        {error && <p className="error-banner" role="alert">{error}</p>}
+        {error && products.length === 0 && (
+          <div className="client-load-error"><button className="button button-light" onClick={onReload} type="button">Tentar novamente</button></div>
+        )}
+        {isLoading ? (
+          <p className="client-loading" role="status">Carregando produtos…</p>
+        ) : error && products.length === 0 ? null : filteredProducts.length === 0 ? (
           <EmptyState title="Nenhum produto encontrado" detail="Cadastre um produto ou altere os termos da busca." />
         ) : (
           <div className="catalog-table-wrap"><table className="catalog-table">
@@ -710,7 +746,16 @@ export function ProductPage({
           </table></div>
         )}
       </section>
-      {dialogOpen && <ProductDialog onClose={() => setDialogOpen(false)} onSave={(input) => { onCreateProduct(input); setDialogOpen(false) }} />}
+      {dialogOpen && (
+        <ProductDialog
+          onClose={() => setDialogOpen(false)}
+          onSave={async (input) => {
+            const product = await onCreateProduct(input)
+            setDialogOpen(false)
+            return product
+          }}
+        />
+      )}
     </>
   )
 }
