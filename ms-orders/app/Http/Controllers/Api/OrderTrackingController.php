@@ -23,13 +23,43 @@ class OrderTrackingController extends Controller
             $statuses[$service] = $this->fetchServiceStatus($service, $baseUrl, $orderModel->id);
         }
 
+        $overallStatus = $this->overallStatus($statuses);
+        if ($orderModel->status !== $overallStatus) {
+            $orderModel->status = $overallStatus;
+            $orderModel->save();
+        }
+
         return response()->json([
             'data' => [
                 'order' => OrderResource::make($orderModel)->resolve(request()),
                 'services' => $statuses,
+                'overall_status' => $overallStatus,
                 'checked_at' => now()->toIso8601String(),
             ],
         ]);
+    }
+
+    private function overallStatus(array $statuses): string
+    {
+        $states = array_column($statuses, 'state');
+
+        if (in_array('failed', $states, true)) {
+            return 'FAILED';
+        }
+
+        if ($states === [] || in_array('unavailable', $states, true)) {
+            return 'UNAVAILABLE';
+        }
+
+        if (count(array_filter($states, static fn (string $state): bool => $state !== 'completed')) === 0) {
+            return 'COMPLETED';
+        }
+
+        if (in_array('completed', $states, true)) {
+            return 'PROCESSING';
+        }
+
+        return 'CREATED';
     }
 
     private function fetchServiceStatus(string $service, string $baseUrl, string $orderId): array

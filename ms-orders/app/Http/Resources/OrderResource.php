@@ -11,6 +11,7 @@ class OrderResource extends JsonResource
     {
         return [
             'id' => $this->id,
+            'reference' => $this->reference,
             'client_id' => $this->client_id,
             'client' => $this->whenLoaded('client', fn () => $this->client ? [
                 'id' => $this->client->id,
@@ -21,6 +22,7 @@ class OrderResource extends JsonResource
             'total_amount' => $this->total_amount,
             'items' => $this->items->map(fn ($item) => [
                 'product_id' => $item->product_id,
+                'product_name' => $item->product_name,
                 'quantity' => $item->quantity,
                 'unit_price' => $item->unit_price,
             ]),

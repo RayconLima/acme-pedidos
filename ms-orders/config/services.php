@@ -42,10 +42,10 @@ return [
     'order_tracking' => [
         'timeout' => (int) env('ORDER_TRACKING_TIMEOUT', 2),
         'services' => [
-            'inventory' => env('INVENTORY_API_URL', 'http://ms-inventory-api'),
-            'shipping' => env('SHIPPING_API_URL', 'http://ms-shipping-api'),
-            'invoicing' => env('INVOICING_API_URL', 'http://ms-invoicing-api'),
-            'notification' => env('NOTIFICATION_API_URL', 'http://ms-notification-api'),
+            'inventory' => env('INVENTORY_API_URL', 'http://ms-inventory-nginx-1'),
+            'shipping' => env('SHIPPING_API_URL', 'http://ms-shipping-nginx-1'),
+            'invoicing' => env('INVOICING_API_URL', 'http://ms-invoicing-nginx-1'),
+            'notification' => env('NOTIFICATION_API_URL', 'http://ms-notification-nginx-1'),
         ],
     ],
 

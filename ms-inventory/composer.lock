@@ -4,8 +4,40 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "7215e550db877fd721d8f1303bf616ef",
+    "content-hash": "ee241cf0d2d28f976db53dbecba666e3",
     "packages": [
+        {
+            "name": "acme_pedidos/ms_event_contracts",
+            "version": "dev-main",
+            "dist": {
+                "type": "path",
+                "url": "../ms_event_contracts",
+                "reference": "471ee07152bda52199ba6c9ed843661d1a1a4f31"
+            },
+            "require": {
+                "php": "^8.1"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Acme\\EventContracts\\": "src/"
+                }
+            },
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Raycon Lima Batista",
+                    "email": "rayconlimabatista18@gmail.com"
+                }
+            ],
+            "description": "Shared event contracts for ACME microservices",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
         {
             "name": "brick/math",
             "version": "0.12.3",
@@ -8505,12 +8537,14 @@
     ],
     "aliases": [],
     "minimum-stability": "stable",
-    "stability-flags": {},
+    "stability-flags": {
+        "acme_pedidos/ms_event_contracts": 20
+    },
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {
         "php": "^8.1"
     },
     "platform-dev": {},
-    "plugin-api-version": "2.9.0"
+    "plugin-api-version": "2.11.0"
 }

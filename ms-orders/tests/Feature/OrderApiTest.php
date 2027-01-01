@@ -31,6 +31,7 @@ class OrderApiTest extends TestCase
 
         Schema::connection('sqlite')->create('orders', function (Blueprint $table) {
             $table->uuid('id')->primary();
+            $table->string('reference')->unique();
             $table->uuid('client_id')->nullable();
             $table->string('status');
             $table->decimal('total_amount', 10, 2);
@@ -41,6 +42,7 @@ class OrderApiTest extends TestCase
             $table->uuid('id')->primary();
             $table->uuid('order_id');
             $table->uuid('product_id');
+            $table->string('product_name')->nullable();
             $table->integer('quantity');
             $table->decimal('unit_price', 10, 2);
             $table->timestamps();
@@ -70,11 +72,13 @@ class OrderApiTest extends TestCase
             'items' => [
                 [
                     'product_id' => 'c0a80101-0000-4000-8000-000000000002',
+                    'product_name' => 'Teclado mecânico',
                     'quantity' => 2,
                     'unit_price' => '12.34',
                 ],
                 [
                     'product_id' => 'c0a80101-0000-4000-8000-000000000003',
+                    'product_name' => 'Mouse ergonômico',
                     'quantity' => 1,
                     'unit_price' => '1.01',
                 ],
@@ -88,11 +92,14 @@ class OrderApiTest extends TestCase
             ->assertJsonPath('data.client.name', 'Maria Silva')
             ->assertJsonCount(2, 'data.items');
 
+        $this->assertMatchesRegularExpression('/^AC-[0-9A-HJKMNP-TV-Z]{26}$/', $response->json('data.reference'));
+        $response->assertJsonPath('data.items.0.product_name', 'Teclado mecânico');
         $orderId = $response->json('data.id');
         $event = OutboxEvent::query()->sole();
 
         $this->assertDatabaseHas('orders', [
             'id' => $orderId,
+            'reference' => $response->json('data.reference'),
             'client_id' => 'c0a80101-0000-4000-8000-000000000001',
             'total_amount' => '25.69',
         ]);
@@ -104,6 +111,7 @@ class OrderApiTest extends TestCase
             $event->payload['payload']['cliente_id']
         );
         $this->assertSame(25.69, $event->payload['payload']['valor_total']);
+        $this->assertArrayNotHasKey('product_name', $event->payload['payload']['itens'][0]);
         $this->assertNull($event->published_at);
 
         $this->getJson("/api/orders/{$orderId}")
@@ -134,6 +142,7 @@ class OrderApiTest extends TestCase
         $payload = [
             'items' => [[
                 'product_id' => 'c0a80101-0000-4000-8000-000000000002',
+                'product_name' => 'Teclado',
                 'quantity' => 1,
                 'unit_price' => '12.34',
             ]],
@@ -177,6 +186,7 @@ class OrderApiTest extends TestCase
             'items' => [
                 [
                     'product_id' => 'c0a80101-0000-4000-8000-000000000002',
+                    'product_name' => 'Teclado',
                     'quantity' => 1,
                     'unit_price' => '12.34',
                 ],
@@ -186,5 +196,44 @@ class OrderApiTest extends TestCase
         $this->assertDatabaseCount('orders', 0);
         $this->assertDatabaseCount('order_items', 0);
         $this->assertDatabaseCount('outbox_events', 0);
+    }
+
+    public function test_order_requires_a_product_name_snapshot(): void
+    {
+        $this->postJson('/api/orders', [
+            'client_id' => 'c0a80101-0000-4000-8000-000000000001',
+            'items' => [[
+                'product_id' => 'c0a80101-0000-4000-8000-000000000002',
+                'quantity' => 1,
+                'unit_price' => '12.34',
+            ]],
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors(['items.0.product_name']);
+
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('outbox_events', 0);
+    }
+
+    public function test_order_search_matches_public_reference_client_or_product_snapshot(): void
+    {
+        $this->postJson('/api/orders', [
+            'client_id' => 'c0a80101-0000-4000-8000-000000000001',
+            'items' => [[
+                'product_id' => 'c0a80101-0000-4000-8000-000000000002',
+                'product_name' => 'Teclado mecânico',
+                'quantity' => 1,
+                'unit_price' => '12.34',
+            ]],
+        ])->assertCreated();
+
+        $this->getJson('/api/orders?busca=teclado')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.items.0.product_name', 'Teclado mecânico');
+
+        $this->getJson('/api/orders?busca=not-found')
+            ->assertOk()
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.total', 0);
     }
 }

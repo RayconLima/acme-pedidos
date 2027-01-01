@@ -19,20 +19,42 @@ class OrderController extends Controller
 {
     private const MAX_TOTAL_CENTS = 9_999_999_999;
 
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        return OrderResource::collection(
-            Order::with(['items', 'client'])->orderByDesc('created_at')->paginate(20)
-        )->response();
+        $search = trim((string) $request->query('busca', ''));
+        $query = Order::with(['items', 'client'])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+
+        if ($search !== '') {
+            $pattern = '%' . mb_strtolower($search) . '%';
+            $query->where(function ($orders) use ($pattern): void {
+                $orders->whereRaw('LOWER(reference) LIKE ?', [$pattern])
+                    ->orWhereHas('client', fn ($clients) => $clients->whereRaw('LOWER(name) LIKE ?', [$pattern]))
+                    ->orWhereHas('items', fn ($items) => $items->whereRaw('LOWER(product_name) LIKE ?', [$pattern]));
+            });
+        }
+
+        return OrderResource::collection($query->paginate(20)->appends($request->query()))->response();
     }
 
     public function store(Request $request): JsonResponse
     {
+        $request->merge([
+            'items' => array_map(
+                static fn ($item) => is_array($item) && is_string($item['product_name'] ?? null)
+                    ? [...$item, 'product_name' => trim($item['product_name'])]
+                    : $item,
+                is_array($request->input('items')) ? $request->input('items') : []
+            ),
+        ]);
+
         $validated = $request->validate([
             'client_id' => ['required', 'uuid', Rule::exists('clients', 'id')->where('is_active', true)],
             'items' => ['required', 'array', 'min:1'],
-            'items.*' => ['required', 'array:product_id,quantity,unit_price'],
+            'items.*' => ['required', 'array:product_id,product_name,quantity,unit_price'],
             'items.*.product_id' => ['required', 'uuid'],
+            'items.*.product_name' => ['required', 'string', 'max:255'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:2147483647'],
             'items.*.unit_price' => ['required', 'numeric', 'min:0', 'max:99999999.99', 'decimal:0,2'],
         ]);
@@ -53,6 +75,7 @@ class OrderController extends Controller
             $totalCents += $unitPriceCents * $item['quantity'];
             $items[] = [
                 'product_id' => $item['product_id'],
+                'product_name' => trim($item['product_name']),
                 'quantity' => (int) $item['quantity'],
                 'unit_price' => number_format($unitPriceCents / 100, 2, '.', ''),
             ];
@@ -61,12 +84,14 @@ class OrderController extends Controller
         $orderId = (string) Str::uuid();
         $eventId = (string) Str::uuid();
         $correlationId = (string) Str::uuid();
+        $reference = 'AC-' . (string) Str::ulid();
         $totalAmount = number_format($totalCents / 100, 2, '.', '');
 
         $order = DB::transaction(function () use (
             $validated,
             $items,
             $orderId,
+            $reference,
             $eventId,
             $correlationId,
             $totalCents,
@@ -74,6 +99,7 @@ class OrderController extends Controller
         ) {
             $order = Order::create([
                 'id' => $orderId,
+                'reference' => $reference,
                 'client_id' => $validated['client_id'],
                 'status' => 'CREATED',
                 'total_amount' => $totalAmount,
@@ -87,6 +113,15 @@ class OrderController extends Controller
                 ]);
             }
 
+            $eventItems = array_map(
+                static fn (array $item): array => [
+                    'product_id' => $item['product_id'],
+                    'quantity' => $item['quantity'],
+                    'unit_price' => $item['unit_price'],
+                ],
+                $items
+            );
+
             $event = new PedidoCriado(
                 eventId: $eventId,
                 correlationId: $correlationId,
@@ -96,7 +131,7 @@ class OrderController extends Controller
                 pedidoId: $orderId,
                 clienteId: $validated['client_id'],
                 valorTotal: $totalCents / 100,
-                itens: $items
+                itens: $eventItems
             );
 
             OutboxEvent::create([

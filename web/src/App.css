@@ -715,6 +715,11 @@
   background: #f0f2f6;
 }
 
+.status-completed {
+  color: #28704b;
+  background: #e8f7ee;
+}
+
 .status-empty {
   color: #a34b49;
   background: #fff0ef;
@@ -822,6 +827,19 @@
 .order-list-toolbar {
   align-items: center;
   margin-bottom: 15px;
+}
+
+.pagination-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.pagination-controls > span {
+  color: #747d8d;
+  font-size: 9px;
 }
 
 .table-search {

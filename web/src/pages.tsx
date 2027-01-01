@@ -1,10 +1,18 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Client, NewClientInput, NewOrderInput, NewProductInput, Order, Product } from './types'
+import {
+  getOrderTracking,
+  getOrders,
+  type OrderTracking,
+  type OverallOrderStatus,
+  type ServiceName,
+  type ServiceStatus,
+} from './api'
 
 export type { NewClientInput, NewOrderInput, NewProductInput } from './types'
 
-const TRACKING_STEPS = [
+const TRACKING_STEPS: { key: ServiceName; name: string; detail: string }[] = [
   { key: 'inventory', name: 'Estoque', detail: 'Reserva dos itens' },
   { key: 'invoicing', name: 'Faturamento', detail: 'Emissão da fatura' },
   { key: 'shipping', name: 'Expedição', detail: 'Preparação do envio' },
@@ -19,6 +27,68 @@ function formatMoney(cents: number): string {
 
 function formatDate(value: string): string {
   return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(value))
+}
+
+function orderStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    CREATED: 'Aguardando eventos',
+    PROCESSING: 'Em processamento',
+    COMPLETED: 'Concluído',
+    FAILED: 'Falhou',
+    UNAVAILABLE: 'Status indisponível',
+  }
+
+  return labels[status] ?? status
+}
+
+function orderStatusClass(status: string): string {
+  if (status === 'COMPLETED') return 'status-completed'
+  if (status === 'FAILED') return 'status-empty'
+  if (status === 'UNAVAILABLE') return 'status-neutral'
+
+  return 'status-waiting'
+}
+
+function OrderStatusChip({ status }: { status: string }) {
+  return (
+    <span className={`status-chip ${orderStatusClass(status)}`}>
+      {orderStatusLabel(status)}
+    </span>
+  )
+}
+
+function LiveOrderStatus({ order }: { order: Order }) {
+  const [status, setStatus] = useState<string>(order.status)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let timeout: number | undefined
+
+    async function refreshStatus() {
+      try {
+        const tracking = await getOrderTracking(order.id, controller.signal)
+        setStatus(tracking.overallStatus)
+      } catch {
+        if (!controller.signal.aborted) {
+          setStatus('UNAVAILABLE')
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          timeout = window.setTimeout(refreshStatus, 15_000)
+        }
+      }
+    }
+
+    void refreshStatus()
+    return () => {
+      controller.abort()
+      if (timeout !== undefined) {
+        window.clearTimeout(timeout)
+      }
+    }
+  }, [order.id])
+
+  return <OrderStatusChip status={status} />
 }
 
 function orderTotal(order: Order): number {
@@ -73,10 +143,12 @@ function MetricCard({ label, value, detail, icon }: { label: string; value: stri
 export function DashboardPage({
   clients,
   orders,
+  orderCount,
   products,
 }: {
   clients: Client[]
   orders: Order[]
+  orderCount: number
   products: Product[]
 }) {
   return (
@@ -87,7 +159,7 @@ export function DashboardPage({
         description="Acompanhe os pedidos e mantenha seus cadastros em ordem."
       />
       <section className="metric-grid" aria-label="Resumo">
-        <MetricCard detail="nesta prévia local" icon="metric-orders" label="Pedidos" value={orders.length} />
+        <MetricCard detail="registrados" icon="metric-orders" label="Pedidos" value={orderCount} />
         <MetricCard detail="disponíveis para selecionar" icon="metric-clients" label="Clientes" value={clients.length} />
         <MetricCard detail="no catálogo" icon="metric-products" label="Produtos" value={products.length} />
       </section>
@@ -111,7 +183,7 @@ export function DashboardPage({
                       <strong>{client?.name ?? 'Cliente não cadastrado'}</strong>
                       <small>{order.reference} · {order.items.map((item) => item.productName).join(', ')}</small>
                     </span>
-                    <span className="status-chip status-waiting">Aguardando eventos</span>
+                    <LiveOrderStatus order={order} />
                     <strong className="recent-order-total">{formatMoney(orderTotal(order))}</strong>
                   </Link>
                 )
@@ -122,14 +194,14 @@ export function DashboardPage({
 
         <section className="content-card integrations-card">
           <div className="card-heading">
-            <div><h2>Serviços</h2><p>Conexão da interface com os serviços.</p></div>
-            <span className="connection-badge">Próxima etapa</span>
+            <div><h2>Serviços</h2><p>Acompanhamento por pedido.</p></div>
+            <span className="connection-badge">API integrada</span>
           </div>
           {TRACKING_STEPS.map((step) => (
             <div className="integration-row" key={step.key}>
               <span className="integration-mark" aria-hidden="true">·</span>
               <span><strong>{step.name}</strong><small>{step.detail}</small></span>
-              <span className="integration-state">API pendente</span>
+              <span className="integration-state">Consultar pedidos</span>
             </div>
           ))}
         </section>
@@ -138,17 +210,63 @@ export function DashboardPage({
   )
 }
 
-export function OrdersPage({ clients, orders }: { clients: Client[]; orders: Order[] }) {
+export function OrdersPage({
+  clients,
+  orders,
+  currentPage,
+  lastPage,
+  total,
+  isLoading,
+  error,
+  onRetry,
+}: {
+  clients: Client[]
+  orders: Order[]
+  currentPage: number
+  lastPage: number
+  total: number
+  isLoading: boolean
+  error: string
+  onRetry: () => void
+}) {
   const [searchParams, setSearchParams] = useSearchParams()
   const search = searchParams.get('busca') ?? ''
   const selectedReference = searchParams.get('pedido')
-  const filteredOrders = orders.filter((order) => {
-    const clientName = clients.find((client) => client.id === order.clientId)?.name ?? ''
-    const itemNames = order.items.map((item) => item.productName).join(' ')
-    const query = search.trim().toLocaleLowerCase('pt-BR')
-    return `${order.reference} ${clientName} ${itemNames}`.toLocaleLowerCase('pt-BR').includes(query)
-  })
-  const selectedOrder = filteredOrders.find((order) => order.reference === selectedReference)
+  const [searchInput, setSearchInput] = useState(search)
+  const [unlistedOrder, setUnlistedOrder] = useState<Order | null>(null)
+  const [selectedOrderError, setSelectedOrderError] = useState<{ reference: string; message: string } | null>(null)
+  const [orderStatuses, setOrderStatuses] = useState<Record<string, OverallOrderStatus>>({})
+  const listedOrder = orders.find((order) => order.reference === selectedReference)
+  const selectedOrder = listedOrder
+    ?? (unlistedOrder?.reference === selectedReference ? unlistedOrder : null)
+
+  const updateOrderStatus = useCallback((orderId: string, status: OverallOrderStatus) => {
+    setOrderStatuses((current) => current[orderId] === status
+      ? current
+      : { ...current, [orderId]: status })
+  }, [])
+
+  useEffect(() => {
+    if (!selectedReference || listedOrder) {
+      return
+    }
+
+    const controller = new AbortController()
+    void getOrders(selectedReference, 1, controller.signal)
+      .then((result) => setUnlistedOrder(result.data.find((order) => order.reference === selectedReference) ?? null))
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setSelectedOrderError({
+            reference: selectedReference,
+            message: error instanceof Error ? error.message : 'Não foi possível carregar o pedido selecionado.',
+          })
+        }
+      })
+    return () => controller.abort()
+  }, [listedOrder, selectedReference])
+  const selectedOrderErrorMessage = selectedOrderError?.reference === selectedReference
+    ? selectedOrderError.message
+    : ''
 
   function selectOrder(order: Order) {
     const next = new URLSearchParams(searchParams)
@@ -158,7 +276,11 @@ export function OrdersPage({ clients, orders }: { clients: Client[]; orders: Ord
 
   function submitSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setSearchParams(search ? { busca: search.trim() } : {})
+    const query = new URLSearchParams()
+    if (searchInput.trim()) {
+      query.set('busca', searchInput.trim())
+    }
+    setSearchParams(query)
   }
 
   return (
@@ -171,26 +293,21 @@ export function OrdersPage({ clients, orders }: { clients: Client[]; orders: Ord
       <section className="orders-workspace">
         <div className="content-card order-list-card">
           <div className="order-list-toolbar">
-            <div><h2>Todos os pedidos</h2><span>{filteredOrders.length} registros</span></div>
+            <div><h2>Todos os pedidos</h2><span>{total} registros</span></div>
             <form className="table-search" onSubmit={submitSearch}>
               <span aria-hidden="true">⌕</span>
               <input
                 aria-label="Filtrar pedidos"
-                onChange={(event) => {
-                  const next = new URLSearchParams(searchParams)
-                  if (event.target.value) {
-                    next.set('busca', event.target.value)
-                  } else {
-                    next.delete('busca')
-                  }
-                  setSearchParams(next, { replace: true })
-                }}
+                onChange={(event) => setSearchInput(event.target.value)}
                 placeholder="Filtrar por cliente ou produto"
-                value={search}
+                value={searchInput}
               />
             </form>
           </div>
-          {filteredOrders.length === 0 ? (
+          {error && <div className="error-banner" role="alert">{error} <button className="row-action" onClick={onRetry} type="button">Tentar novamente</button></div>}
+          {isLoading ? (
+            <p className="client-loading" role="status">Carregando pedidos…</p>
+          ) : orders.length === 0 ? (
             <EmptyState title="Nenhum pedido encontrado" detail="Ajuste a busca ou crie um pedido novo." />
           ) : (
             <div className="order-table-wrap">
@@ -199,19 +316,21 @@ export function OrdersPage({ clients, orders }: { clients: Client[]; orders: Ord
                   <tr><th>Pedido</th><th>Cliente</th><th>Itens</th><th>Data</th><th>Total</th><th>Status</th></tr>
                 </thead>
                 <tbody>
-                  {filteredOrders.map((order) => {
-                    const client = clients.find((entry) => entry.id === order.clientId)
+                  {orders.map((order) => {
+                    const clientName = clients.find((entry) => entry.id === order.clientId)?.name ?? order.clientName
                     return (
                       <tr
                         className={selectedReference === order.reference ? 'selected' : ''}
                         key={order.id}
                       >
                         <td><button className="table-order-link" onClick={() => selectOrder(order)} type="button">{order.reference}</button></td>
-                        <td>{client?.name ?? 'Cliente não cadastrado'}</td>
+                        <td>{clientName}</td>
                         <td className="table-items">{order.items.map((item) => item.productName).join(', ')}</td>
                         <td>{formatDate(order.createdAt)}</td>
                         <td className="table-total">{formatMoney(orderTotal(order))}</td>
-                        <td><span className="status-chip status-waiting">Aguardando eventos</span></td>
+                        <td>
+                          <OrderStatusChip status={orderStatuses[order.id] ?? order.status} />
+                        </td>
                       </tr>
                     )
                   })}
@@ -219,13 +338,40 @@ export function OrdersPage({ clients, orders }: { clients: Client[]; orders: Ord
               </table>
             </div>
           )}
+          {!isLoading && lastPage > 1 && (
+            <div className="pagination-controls">
+              <button
+                className="button button-light"
+                disabled={currentPage <= 1}
+                onClick={() => {
+                  const next = new URLSearchParams(searchParams)
+                  next.set('page', String(currentPage - 1))
+                  setSearchParams(next)
+                }}
+                type="button"
+              >Anterior</button>
+              <span>Página {currentPage} de {lastPage}</span>
+              <button
+                className="button button-light"
+                disabled={currentPage >= lastPage}
+                onClick={() => {
+                  const next = new URLSearchParams(searchParams)
+                  next.set('page', String(currentPage + 1))
+                  setSearchParams(next)
+                }}
+                type="button"
+              >Próxima</button>
+            </div>
+          )}
         </div>
 
         <aside className="content-card order-detail-card" aria-label="Detalhes e acompanhamento do pedido">
           {selectedOrder ? (
-            <OrderDetails clients={clients} order={selectedOrder} />
+            <OrderDetails clients={clients} onStatusChange={updateOrderStatus} order={selectedOrder} />
           ) : (
-            <EmptyState title="Selecione um pedido" detail="Os dados do pedido e a timeline aparecerão aqui." />
+            selectedOrderErrorMessage
+              ? <p className="error-banner" role="alert">{selectedOrderErrorMessage}</p>
+              : <EmptyState title="Selecione um pedido" detail="Os dados do pedido e a timeline aparecerão aqui." />
           )}
         </aside>
       </section>
@@ -233,18 +379,66 @@ export function OrdersPage({ clients, orders }: { clients: Client[]; orders: Ord
   )
 }
 
-function OrderDetails({ clients, order }: { clients: Client[]; order: Order }) {
-  const client = clients.find((entry) => entry.id === order.clientId)
+function OrderDetails({
+  clients,
+  onStatusChange,
+  order,
+}: {
+  clients: Client[]
+  onStatusChange: (orderId: string, status: OverallOrderStatus) => void
+  order: Order
+}) {
+  const clientName = clients.find((entry) => entry.id === order.clientId)?.name ?? order.clientName
+  const [trackingState, setTrackingState] = useState<{
+    orderId: string
+    tracking: OrderTracking | null
+    error: string
+  }>({ orderId: order.id, tracking: null, error: '' })
+  const tracking = trackingState.orderId === order.id ? trackingState.tracking : null
+  const trackingError = trackingState.orderId === order.id ? trackingState.error : ''
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let timeout: number | undefined
+
+    async function refreshTracking() {
+      try {
+        const result = await getOrderTracking(order.id, controller.signal)
+        setTrackingState({ orderId: order.id, tracking: result, error: '' })
+        onStatusChange(order.id, result.overallStatus)
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setTrackingState({
+            orderId: order.id,
+            tracking: null,
+            error: error instanceof Error ? error.message : 'Não foi possível consultar o acompanhamento.',
+          })
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          timeout = window.setTimeout(refreshTracking, 15_000)
+        }
+      }
+    }
+
+    void refreshTracking()
+    return () => {
+      controller.abort()
+      if (timeout !== undefined) {
+        window.clearTimeout(timeout)
+      }
+    }
+  }, [onStatusChange, order.id])
 
   return (
     <div className="order-details">
       <div className="detail-heading">
         <div><p className="page-eyebrow">DETALHES</p><h2>{order.reference}</h2></div>
-        <span className="status-chip status-waiting">Aguardando eventos</span>
+        <OrderStatusChip status={tracking?.overallStatus ?? order.status} />
       </div>
       <div className="detail-client">
-        <span className="order-avatar">{(client?.name ?? 'C').slice(0, 1)}</span>
-        <span><strong>{client?.name ?? 'Cliente não cadastrado'}</strong><small>Cliente</small></span>
+        <span className="order-avatar">{clientName.slice(0, 1)}</span>
+        <span><strong>{clientName}</strong><small>Cliente</small></span>
         <span className="detail-order-date">{formatDate(order.createdAt)}</span>
       </div>
       <h3 className="detail-section-title">Itens do pedido</h3>
@@ -260,17 +454,39 @@ function OrderDetails({ clients, order }: { clients: Client[]; order: Order }) {
       <div className="detail-total"><span>Total do pedido</span><strong>{formatMoney(orderTotal(order))}</strong></div>
 
       <div className="timeline-heading"><h3>Etapas do pedido</h3><span>4 etapas</span></div>
+      {trackingError && <p className="error-banner" role="alert">{trackingError}</p>}
       <ol className="order-timeline">
         {TRACKING_STEPS.map((step, index) => (
           <li key={step.key}>
             <span className="timeline-node" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
             <span className="timeline-copy"><strong>{step.name}</strong><small>{step.detail}</small></span>
-            <span className="timeline-state">Aguardando evento</span>
+            <TimelineStatus status={tracking?.services[step.key]} />
           </li>
         ))}
       </ol>
-      <p className="timeline-note">Nenhuma etapa é marcada como concluída antes da confirmação pela API.</p>
+      <p className="timeline-note" aria-live="polite">
+        {tracking ? `Atualizado em ${formatDate(tracking.checked_at)}.` : 'Consultando os serviços…'}
+      </p>
     </div>
+  )
+}
+
+function TimelineStatus({ status }: { status?: ServiceStatus }) {
+  if (!status) {
+    return <span className="timeline-state">Consultando…</span>
+  }
+
+  const labels = {
+    pending: 'Pendente',
+    completed: 'Concluído',
+    failed: 'Falhou',
+    unavailable: 'Indisponível',
+  } as const
+
+  return (
+    <span className="timeline-state" aria-label={`${labels[status.state]}: ${status.message}`} title={status.message}>
+      {labels[status.state]}{status.state === 'unavailable' ? '' : ` · ${status.status}`}
+    </span>
   )
 }
 
@@ -288,7 +504,7 @@ export function NewOrderPage({
   products: Product[]
   onCreateClient: (input: NewClientInput) => Promise<Client>
   onCreateProduct: (input: NewProductInput) => Promise<Product>
-  onCreateOrder: (input: NewOrderInput) => Order
+  onCreateOrder: (input: NewOrderInput) => Promise<Order>
   productsError: string
   productsLoading: boolean
   onRetryProducts: () => void
@@ -299,6 +515,8 @@ export function NewOrderPage({
   const [nextLine, setNextLine] = useState(2)
   const [clientDialogOpen, setClientDialogOpen] = useState(false)
   const [productDialogLine, setProductDialogLine] = useState<string | null>(null)
+  const [orderError, setOrderError] = useState('')
+  const [isSavingOrder, setIsSavingOrder] = useState(false)
   const selectedProducts = lines.map((line) => products.find((product) => product.id === line.productId))
   const total = lines.reduce((sum, line, index) => sum + (selectedProducts[index]?.priceCents ?? 0) * line.quantity, 0)
 
@@ -311,7 +529,7 @@ export function NewOrderPage({
     setNextLine((current) => current + 1)
   }
 
-  function submitOrder(event: FormEvent<HTMLFormElement>) {
+  async function submitOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const items = lines.flatMap((line) => {
       const product = products.find((entry) => entry.id === line.productId)
@@ -327,8 +545,16 @@ export function NewOrderPage({
       return
     }
 
-    const order = onCreateOrder({ clientId, items })
-    navigate(`/pedidos?pedido=${encodeURIComponent(order.reference)}`)
+    setOrderError('')
+    setIsSavingOrder(true)
+    try {
+      const order = await onCreateOrder({ clientId, items })
+      navigate(`/pedidos?pedido=${encodeURIComponent(order.reference)}`)
+    } catch (error) {
+      setOrderError(error instanceof Error ? error.message : 'Não foi possível criar o pedido.')
+    } finally {
+      setIsSavingOrder(false)
+    }
   }
 
   async function saveClient(input: NewClientInput) {
@@ -432,20 +658,25 @@ export function NewOrderPage({
             <Link className="button button-ghost" to="/pedidos">Cancelar</Link>
             <div className="create-order-submit">
               <span>Total estimado <strong>{formatMoney(total)}</strong></span>
-              <button className="button button-primary" type="submit">Criar pedido <span aria-hidden="true">→</span></button>
+              <div>
+                {orderError && <p className="error-banner" role="alert">{orderError}</p>}
+                <button className="button button-primary" disabled={isSavingOrder} type="submit">
+                  {isSavingOrder ? 'Salvando…' : 'Criar pedido'} <span aria-hidden="true">→</span>
+                </button>
+              </div>
             </div>
           </div>
         </form>
         <aside className="content-card order-help-card">
           <span className="help-card-icon" aria-hidden="true">✓</span>
           <h2>Pedido, passo a passo</h2>
-          <p>O nome e o preço do produto são guardados nos itens do pedido nesta prévia.</p>
+          <p>O nome e o preço são guardados nos itens do pedido no momento da criação.</p>
           <ul>
             <li>Selecione o cliente pelo nome.</li>
             <li>O preço vem do produto selecionado.</li>
             <li>Acompanhe eventos confirmados na lista de pedidos.</li>
           </ul>
-          <p className="help-card-footnote">Este formulário ainda não envia dados ao backend.</p>
+          <p className="help-card-footnote">O pedido será salvo e publicado para os serviços da operação.</p>
         </aside>
       </div>
       {clientDialogOpen && (

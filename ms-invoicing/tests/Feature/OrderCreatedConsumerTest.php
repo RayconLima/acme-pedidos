@@ -57,6 +57,12 @@ class OrderCreatedConsumerTest extends TestCase
         $this->assertSame('25.69', $invoice->total_amount);
         $this->assertSame('issued', $invoice->status);
         $this->assertDatabaseCount('processed_events', 1);
+
+        $this->getJson('/api/orders/'.$invoice->order_id.'/status')
+            ->assertOk()
+            ->assertJsonPath('data.service', 'invoicing')
+            ->assertJsonPath('data.state', 'completed')
+            ->assertJsonPath('data.status', 'issued');
     }
 
     private function orderEvent(): array
