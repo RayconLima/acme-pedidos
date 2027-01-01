@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use Acme\EventContracts\Events\PedidoCriado;
+use App\Application\Handlers\OrderCancelledHandler;
 use App\Application\Handlers\OrderCreatedHandler;
+use App\Infrastructure\Messaging\OrderStatusOutboxPublisher;
 use App\Models\Shipment;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +31,15 @@ class OrderCreatedConsumerTest extends TestCase
             $table->uuid('event_id')->unique();
             $table->uuid('order_id')->unique();
             $table->string('status', 30);
+            $table->timestamps();
+        });
+
+        Schema::connection('sqlite')->create('outbox_events', function (Blueprint $table): void {
+            $table->uuid('id')->primary();
+            $table->uuid('aggregate_id');
+            $table->string('event_type');
+            $table->json('payload');
+            $table->timestamp('published_at')->nullable();
             $table->timestamps();
         });
     }
@@ -62,8 +73,95 @@ class OrderCreatedConsumerTest extends TestCase
         $this->getJson('/api/orders/'.self::ORDER_ID.'/status')
             ->assertOk()
             ->assertJsonPath('data.service', 'shipping')
-            ->assertJsonPath('data.state', 'pending')
+            ->assertJsonPath('data.state', 'completed')
             ->assertJsonPath('data.status', 'awaiting_dispatch');
         $this->assertDatabaseCount('shipments', 1);
+        $this->assertDatabaseHas('outbox_events', [
+            'event_type' => 'pedido.servico.status.atualizado.v1',
+        ]);
+    }
+
+    public function test_dispatch_advances_shipment_and_publishes_a_status_event(): void
+    {
+        Shipment::create([
+            'id' => 'c0a80101-0000-4000-8000-000000000030',
+            'event_id' => 'c0a80101-0000-4000-8000-000000000010',
+            'order_id' => self::ORDER_ID,
+            'status' => 'awaiting_dispatch',
+        ]);
+
+        $this->mock(OrderStatusOutboxPublisher::class)
+            ->shouldReceive('publishPending')
+            ->once()
+            ->andReturn(1);
+
+        $this->postJson('/api/orders/'.self::ORDER_ID.'/dispatch')
+            ->assertOk()
+            ->assertJsonPath('data.status', 'shipped');
+
+        $this->assertDatabaseHas('shipments', [
+            'order_id' => self::ORDER_ID,
+            'status' => 'shipped',
+        ]);
+        $this->assertDatabaseHas('outbox_events', [
+            'event_type' => 'pedido.servico.status.atualizado.v1',
+        ]);
+    }
+
+    public function test_cancel_event_cancels_a_shipment_before_dispatch(): void
+    {
+        Shipment::create([
+            'id' => 'c0a80101-0000-4000-8000-000000000030',
+            'event_id' => 'c0a80101-0000-4000-8000-000000000010',
+            'order_id' => self::ORDER_ID,
+            'status' => 'awaiting_dispatch',
+        ]);
+
+        app(OrderCancelledHandler::class)->handle($this->cancellationEvent());
+
+        $this->assertDatabaseHas('shipments', [
+            'order_id' => self::ORDER_ID,
+            'status' => 'cancelled',
+        ]);
+        $this->getJson('/api/orders/'.self::ORDER_ID.'/status')
+            ->assertOk()
+            ->assertJsonPath('data.state', 'cancelled');
+    }
+
+    public function test_cancel_event_before_order_event_prevents_shipment_creation(): void
+    {
+        app(OrderCancelledHandler::class)->handle($this->cancellationEvent());
+        app(OrderCreatedHandler::class)->handle([
+            'event_id' => 'c0a80101-0000-4000-8000-000000000021',
+            'event_type' => PedidoCriado::EVENT_TYPE,
+            'occurred_at' => '2026-12-25T17:00:00+00:00',
+            'payload' => [
+                'pedido_id' => self::ORDER_ID,
+                'cliente_id' => 'c0a80101-0000-4000-8000-000000000004',
+                'itens' => [],
+            ],
+        ]);
+
+        $this->assertSame('cancelled', Shipment::query()->sole()->status);
+        $this->assertDatabaseCount('outbox_events', 2);
+    }
+
+    private function cancellationEvent(): array
+    {
+        return [
+            'event_id' => 'c0a80101-0000-4000-8000-000000000020',
+            'event_type' => \Acme\EventContracts\Events\PedidoCancelado::EVENT_TYPE,
+            'correlation_id' => 'c0a80101-0000-4000-8000-000000000011',
+            'source' => 'ms-orders',
+            'target' => '*',
+            'occurred_at' => '2026-12-25T17:01:00+00:00',
+            'payload' => [
+                'pedido_id' => self::ORDER_ID,
+                'cliente_id' => 'c0a80101-0000-4000-8000-000000000004',
+                'valor_total' => 10.00,
+                'itens' => [],
+                'motivo' => 'Cancelamento de teste.',
+            ],
+        ];
     }
 }

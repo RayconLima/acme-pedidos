@@ -88,11 +88,11 @@ class OrderTrackingApiTest extends TestCase
             ->assertJsonPath('data.services.shipping.status', 'awaiting_dispatch')
             ->assertJsonPath('data.services.invoicing.status', 'issued')
             ->assertJsonPath('data.services.notification.state', 'pending')
-            ->assertJsonPath('data.overall_status', 'PROCESSING')
-            ->assertJsonPath('data.order.status', 'PROCESSING');
+            ->assertJsonPath('data.overall_status', 'CREATED')
+            ->assertJsonPath('data.order.status', 'CREATED');
 
         Http::assertSentCount(4);
-        $this->assertDatabaseHas('orders', ['id' => self::ORDER_ID, 'status' => 'PROCESSING']);
+        $this->assertDatabaseHas('orders', ['id' => self::ORDER_ID, 'status' => 'CREATED']);
     }
 
     public function test_unavailable_service_is_reported_without_hiding_other_service_statuses(): void
@@ -114,11 +114,11 @@ class OrderTrackingApiTest extends TestCase
             ->assertJsonPath('data.services.inventory.state', 'unavailable')
             ->assertJsonPath('data.services.inventory.service', 'inventory')
             ->assertJsonPath('data.services.shipping.state', 'pending')
-            ->assertJsonPath('data.overall_status', 'UNAVAILABLE')
-            ->assertJsonPath('data.order.status', 'UNAVAILABLE');
+            ->assertJsonPath('data.overall_status', 'CREATED')
+            ->assertJsonPath('data.order.status', 'CREATED');
     }
 
-    public function test_tracking_reports_completed_only_when_all_services_complete(): void
+    public function test_tracking_does_not_persist_aggregated_status_from_live_service_reads(): void
     {
         Order::create([
             'id' => self::ORDER_ID,
@@ -136,8 +136,10 @@ class OrderTrackingApiTest extends TestCase
 
         $this->getJson('/api/orders/'.self::ORDER_ID.'/tracking')
             ->assertOk()
-            ->assertJsonPath('data.overall_status', 'COMPLETED')
-            ->assertJsonPath('data.order.status', 'COMPLETED');
+            ->assertJsonPath('data.overall_status', 'CREATED')
+            ->assertJsonPath('data.order.status', 'CREATED');
+
+        $this->assertDatabaseHas('orders', ['id' => self::ORDER_ID, 'status' => 'CREATED']);
     }
 
     public function test_tracking_reports_created_while_all_services_are_pending(): void
@@ -177,8 +179,8 @@ class OrderTrackingApiTest extends TestCase
 
         $this->getJson('/api/orders/'.self::ORDER_ID.'/tracking')
             ->assertOk()
-            ->assertJsonPath('data.overall_status', 'FAILED')
-            ->assertJsonPath('data.order.status', 'FAILED');
+            ->assertJsonPath('data.overall_status', 'CREATED')
+            ->assertJsonPath('data.order.status', 'CREATED');
     }
 
     public function test_tracking_returns_not_found_without_querying_services_for_an_unknown_order(): void

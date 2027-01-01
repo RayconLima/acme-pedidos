@@ -1,8 +1,16 @@
 import type { Client, NewClientInput, NewProductInput, NewOrderInput, Order, Product } from './types'
 
-export type ServiceState = 'pending' | 'completed' | 'failed' | 'unavailable'
+export type ServiceState = 'pending' | 'completed' | 'failed' | 'cancelled' | 'unavailable'
 export type ServiceName = 'inventory' | 'shipping' | 'invoicing' | 'notification'
-export type OverallOrderStatus = 'CREATED' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'UNAVAILABLE'
+export type OverallOrderStatus =
+  | 'CREATED'
+  | 'PROCESSING'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'CANCELLING'
+  | 'CANCELLED'
+  | 'CANCELLATION_FAILED'
+  | 'UNAVAILABLE'
 
 interface ApiOrderItem {
   product_id: string
@@ -368,6 +376,7 @@ function isServiceStatus(value: unknown, service: ServiceName): value is Service
     && (value.state === 'pending'
       || value.state === 'completed'
       || value.state === 'failed'
+      || value.state === 'cancelled'
       || value.state === 'unavailable')
     && typeof value.status === 'string'
     && typeof value.message === 'string'
@@ -394,5 +403,8 @@ function isOverallOrderStatus(value: unknown): value is OverallOrderStatus {
     || value === 'PROCESSING'
     || value === 'COMPLETED'
     || value === 'FAILED'
+    || value === 'CANCELLING'
+    || value === 'CANCELLED'
+    || value === 'CANCELLATION_FAILED'
     || value === 'UNAVAILABLE'
 }

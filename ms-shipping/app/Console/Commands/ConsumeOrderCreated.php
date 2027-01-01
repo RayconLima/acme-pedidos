@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use Acme\EventContracts\Events\PedidoCriado;
 use App\Application\Handlers\OrderCreatedHandler;
 use App\Infrastructure\Messaging\EventConsumer;
+use App\Infrastructure\Messaging\OrderStatusOutboxPublisher;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -14,8 +15,11 @@ class ConsumeOrderCreated extends Command
 
     protected $description = 'Record an order for shipment processing';
 
-    public function handle(EventConsumer $consumer, OrderCreatedHandler $handler): int
-    {
+    public function handle(
+        EventConsumer $consumer,
+        OrderCreatedHandler $handler,
+        OrderStatusOutboxPublisher $outboxPublisher
+    ): int {
         $consumer->consume(
             PedidoCriado::EVENT_TYPE,
             function (array $event) use ($handler): ?array {
@@ -28,7 +32,8 @@ class ConsumeOrderCreated extends Command
 
                 return null;
             },
-            config('services.rabbitmq.orders_queue')
+            config('services.rabbitmq.orders_queue'),
+            fn () => $outboxPublisher->publishPending()
         );
 
         return self::SUCCESS;

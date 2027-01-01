@@ -11,8 +11,12 @@ use Throwable;
 
 class EventConsumer
 {
-    public function consume(string $routingKey, callable $handler, ?string $queue = null): void
-    {
+    public function consume(
+        string $routingKey,
+        callable $handler,
+        ?string $queue = null,
+        ?callable $afterProcess = null
+    ): void {
         $config = config('services.rabbitmq');
         $queue ??= $config['queue'];
 
@@ -55,7 +59,7 @@ class EventConsumer
             false,
             false,
             false,
-            function ($msg) use ($handler, $channel) {
+            function ($msg) use ($handler, $channel, $afterProcess) {
                 try {
                     $payload = json_decode($msg->body, true, 512, JSON_THROW_ON_ERROR);
                     $eventId = $payload['event_id'] ?? $msg->get('message_id');
@@ -83,11 +87,13 @@ class EventConsumer
                                 'event_id' => $eventId,
                                 'event_type' => $eventType,
                             ]);
-                            $msg->ack();
-                            return;
                         }
                     } else {
                         $response = $handler($payload);
+                    }
+
+                    if ($afterProcess !== null) {
+                        $afterProcess();
                     }
 
                     if ($response && $msg->has('reply_to')) {

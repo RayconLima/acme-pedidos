@@ -17,14 +17,18 @@ class OrderStatusController extends Controller
                 'service' => 'notification',
                 'state' => match ($notification?->status) {
                     'failed' => 'failed',
+                    'cancelled' => 'cancelled',
                     default => 'pending',
                 },
                 'status' => $notification
                     ? ($notification->status === 'pending' ? 'queued' : $notification->status)
                     : 'waiting',
-                'message' => $notification
-                    ? 'Notificação registrada; o envio externo ainda não está configurado.'
-                    : 'Aguardando processamento do pedido pelo serviço de notificações.',
+                'message' => match ($notification?->status) {
+                    'cancelled' => 'Notificação pendente cancelada.',
+                    'failed' => 'O processamento da notificação falhou.',
+                    null => 'Aguardando processamento do pedido pelo serviço de notificações.',
+                    default => 'Notificação registrada; o envio externo ainda não está configurado.',
+                },
                 'updated_at' => $notification?->updated_at?->toISOString(),
             ],
         ]);

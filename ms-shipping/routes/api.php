@@ -1,8 +1,9 @@
 <?php
 
+use App\Http\Controllers\Api\OrderStatusController;
+use App\Http\Controllers\Api\ShipmentDispatchController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\Api\OrderStatusController;
 
 /*
 |--------------------------------------------------------------------------
@@ -20,3 +21,4 @@ Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
 });
 
 Route::get('/orders/{order}/status', [OrderStatusController::class, 'show']);
+Route::post('/orders/{order}/dispatch', [ShipmentDispatchController::class, 'dispatch']);

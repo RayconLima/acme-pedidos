@@ -38,6 +38,7 @@ return [
         'vhost'     => env('RABBITMQ_VHOST', '/'),
         'exchange'  => env('RABBITMQ_EXCHANGE', 'acme.events'),
         'queue'     => env('RABBITMQ_QUEUE', 'ms-orders.queue'),
+        'status_queue' => env('RABBITMQ_STATUS_QUEUE', 'ms-orders.status.queue'),
     ],
     'order_tracking' => [
         'timeout' => (int) env('ORDER_TRACKING_TIMEOUT', 2),
