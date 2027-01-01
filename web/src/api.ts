@@ -1,4 +1,13 @@
-import type { Client, NewClientInput, NewProductInput, NewOrderInput, Order, Product } from './types'
+import type {
+  Client,
+  NewClientInput,
+  NewProductInput,
+  NewOrderInput,
+  NotificationPage,
+  Order,
+  OrderNotification,
+  Product,
+} from './types'
 
 export type ServiceState = 'pending' | 'completed' | 'failed' | 'cancelled' | 'unavailable'
 export type ServiceName = 'inventory' | 'shipping' | 'invoicing' | 'notification'
@@ -53,6 +62,74 @@ export interface OrderTracking {
 }
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '')
+const NOTIFICATION_API_BASE_URL = (import.meta.env.VITE_NOTIFICATION_API_BASE_URL || '/api').replace(/\/+$/, '')
+
+interface ApiNotification {
+  id: string
+  order_id: string
+  type: OrderNotification['type']
+  title: string
+  message: string
+  status: string
+  items_count: number
+  read_at: string | null
+  created_at: string
+}
+
+export async function getNotifications(page: number, signal?: AbortSignal): Promise<NotificationPage> {
+  const params = new URLSearchParams({ page: String(page), per_page: '20' })
+  const response = await fetch(`${NOTIFICATION_API_BASE_URL}/notifications?${params}`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  const body = await readJson(response)
+
+  if (!response.ok) {
+    throw new ApiError(getResponseMessage(body), response.status)
+  }
+
+  if (
+    !isRecord(body)
+    || !Array.isArray(body.data)
+    || !body.data.every(isApiNotification)
+    || !isRecord(body.meta)
+    || typeof body.meta.current_page !== 'number'
+    || typeof body.meta.last_page !== 'number'
+    || typeof body.meta.total !== 'number'
+    || typeof body.meta.unread_count !== 'number'
+  ) {
+    throw new ApiError('A API retornou notificações em formato inválido.', response.status)
+  }
+
+  return {
+    data: body.data.map(toNotification),
+    currentPage: body.meta.current_page,
+    lastPage: body.meta.last_page,
+    total: body.meta.total,
+    unreadCount: body.meta.unread_count,
+  }
+}
+
+export async function markNotificationAsRead(notificationId: string): Promise<OrderNotification> {
+  const response = await fetch(
+    `${NOTIFICATION_API_BASE_URL}/notifications/${encodeURIComponent(notificationId)}/read`,
+    {
+      method: 'PATCH',
+      headers: { Accept: 'application/json' },
+    },
+  )
+  const body = await readJson(response)
+
+  if (!response.ok) {
+    throw new ApiError(getResponseMessage(body), response.status)
+  }
+
+  if (!isRecord(body) || !isApiNotification(body.data)) {
+    throw new ApiError('A API retornou uma notificação em formato inválido.', response.status)
+  }
+
+  return toNotification(body.data)
+}
 
 export async function getClients(includeArchived = false, signal?: AbortSignal): Promise<Client[]> {
   const query = includeArchived ? '?include_archived=1' : ''
@@ -322,6 +399,33 @@ function isApiOrderItem(value: unknown): value is ApiOrderItem {
     && (typeof value.product_name === 'string' || value.product_name === null)
     && typeof value.quantity === 'number'
     && typeof value.unit_price === 'string'
+}
+
+function isApiNotification(value: unknown): value is ApiNotification {
+  return isRecord(value)
+    && typeof value.id === 'string'
+    && typeof value.order_id === 'string'
+    && (value.type === 'order_created' || value.type === 'order_cancelled')
+    && typeof value.title === 'string'
+    && typeof value.message === 'string'
+    && typeof value.status === 'string'
+    && typeof value.items_count === 'number'
+    && (typeof value.read_at === 'string' || value.read_at === null)
+    && typeof value.created_at === 'string'
+}
+
+function toNotification(value: ApiNotification): OrderNotification {
+  return {
+    id: value.id,
+    orderId: value.order_id,
+    type: value.type,
+    title: value.title,
+    message: value.message,
+    status: value.status,
+    itemsCount: value.items_count,
+    readAt: value.read_at,
+    createdAt: value.created_at,
+  }
 }
 
 function toOrder(value: ApiOrder): Order {

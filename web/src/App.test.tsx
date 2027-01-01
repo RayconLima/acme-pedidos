@@ -16,6 +16,18 @@ interface ApiOrderFixture {
   created_at: string
 }
 
+interface ApiNotificationFixture {
+  id: string
+  order_id: string
+  type: 'order_created' | 'order_cancelled'
+  title: string
+  message: string
+  status: string
+  items_count: number
+  read_at: string | null
+  created_at: string
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -49,14 +61,18 @@ describe('Acme Pedidos interface', () => {
   let mockClients: typeof DEMO_CLIENTS
   let mockProducts: typeof DEMO_PRODUCTS
   let mockOrders: ApiOrderFixture[]
+  let mockNotifications: ApiNotificationFixture[]
   let rejectClientCreate: boolean
+  let rejectNotifications: boolean
 
   beforeEach(() => {
     nextId = 0
     mockClients = DEMO_CLIENTS.map((client) => ({ ...client }))
     mockProducts = DEMO_PRODUCTS.map((product) => ({ ...product }))
     mockOrders = DEMO_ORDERS.map((order) => apiOrder(order, mockClients))
+    mockNotifications = []
     rejectClientCreate = false
+    rejectNotifications = false
     window.history.replaceState({}, '', '/visao-geral')
     vi.stubGlobal('crypto', { randomUUID: () => `local-id-${++nextId}` })
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -95,6 +111,37 @@ describe('Acme Pedidos interface', () => {
           data: pageItems,
           meta: { current_page: page, last_page: Math.max(1, Math.ceil(filtered.length / 20)), total: filtered.length },
         })
+      }
+
+      if (method === 'GET' && path.startsWith('/api/notifications?')) {
+        if (rejectNotifications) {
+          return jsonResponse({ message: 'Notificações indisponíveis.' }, 503)
+        }
+
+        const url = new URL(path, 'http://localhost')
+        const page = Number(url.searchParams.get('page') ?? '1')
+        const perPage = Number(url.searchParams.get('per_page') ?? '20')
+        const start = (page - 1) * perPage
+        return jsonResponse({
+          data: mockNotifications.slice(start, start + perPage),
+          meta: {
+            current_page: page,
+            last_page: Math.max(1, Math.ceil(mockNotifications.length / perPage)),
+            total: mockNotifications.length,
+            unread_count: mockNotifications.filter((notification) => notification.read_at === null).length,
+          },
+        })
+      }
+
+      if (method === 'PATCH' && path.startsWith('/api/notifications/') && path.endsWith('/read')) {
+        const notificationId = path.split('/').at(-2)
+        const notification = mockNotifications.find((entry) => entry.id === notificationId)
+        if (!notification) {
+          return jsonResponse({ message: 'Not found' }, 404)
+        }
+
+        notification.read_at ??= '2027-01-01T12:00:00.000Z'
+        return jsonResponse({ data: notification })
       }
 
       if (method === 'GET' && path.endsWith('/tracking')) {
@@ -231,6 +278,62 @@ describe('Acme Pedidos interface', () => {
 
     expect(screen.getByRole('heading', { name: 'Pedidos' })).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'Cliente' })).toBeInTheDocument()
+  })
+
+  it('opens the notification inbox from the topbar and marks notifications as read', async () => {
+    const user = userEvent.setup()
+    mockNotifications = [{
+      id: 'notification-1',
+      order_id: 'c0a80101-0000-4000-8000-000000000012',
+      type: 'order_created',
+      title: 'Novo pedido recebido',
+      message: 'O pedido foi registrado e aguarda processamento.',
+      status: 'pending',
+      items_count: 1,
+      read_at: null,
+      created_at: '2027-01-01T11:00:00.000Z',
+    }]
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: 'Notificações, 1 não lida' }))
+
+    expect(await screen.findByRole('dialog', { name: 'Notificações recentes' })).toBeInTheDocument()
+    expect(await screen.findByText('Novo pedido recebido')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Marcar novo pedido recebido como lida' }))
+    await user.click(screen.getByRole('link', { name: 'Ver todas' }))
+
+    expect(await screen.findByText('Lida')).toBeInTheDocument()
+    expect(within(screen.getByRole('banner')).getByRole('button', { name: 'Notificações' })).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith('/api/notifications/notification-1/read', expect.objectContaining({
+      method: 'PATCH',
+    }))
+  })
+
+  it('shows an empty state and retries when the notification API is unavailable', async () => {
+    const user = userEvent.setup()
+    rejectNotifications = true
+    window.history.replaceState({}, '', '/notificacoes')
+    render(<App />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Notificações indisponíveis.')
+    rejectNotifications = false
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
+
+    expect(await screen.findByText('Tudo em dia')).toBeInTheDocument()
+  })
+
+  it('closes the notification dropdown with Escape and restores focus to the bell', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    const bell = await screen.findByRole('button', { name: 'Notificações' })
+    await user.click(bell)
+    expect(await screen.findByRole('dialog', { name: 'Notificações recentes' })).toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('dialog', { name: 'Notificações recentes' })).not.toBeInTheDocument()
+    expect(bell).toHaveFocus()
   })
 
   it('shows names and only unconfirmed tracking steps in the order details', async () => {

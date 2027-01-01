@@ -1,8 +1,9 @@
 <?php
 
+use App\Http\Controllers\Api\NotificationController;
+use App\Http\Controllers\Api\OrderStatusController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\Api\OrderStatusController;
 
 /*
 |--------------------------------------------------------------------------
@@ -20,3 +21,5 @@ Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
 });
 
 Route::get('/orders/{order}/status', [OrderStatusController::class, 'show']);
+Route::get('/notifications', [NotificationController::class, 'index']);
+Route::patch('/notifications/{notification}/read', [NotificationController::class, 'markRead']);

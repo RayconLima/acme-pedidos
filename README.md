@@ -109,7 +109,7 @@ docker compose -f ms-orders/docker-compose.yml exec app php artisan app:consume-
 
 Os consumidores publicam automaticamente os eventos pendentes da outbox de status após processar mensagens. Se o RabbitMQ estiver indisponível, eles permanecem na outbox e podem ser reenviados com `php artisan app:publish-order-status-events` no serviço correspondente.
 
-O inventory reserva os itens do pedido. O invoicing registra uma fatura local. O notification grava uma notificação pendente; o contrato atual contém `cliente_id`, mas não endereço de e-mail, então o envio externo ainda não é realizado. Cada serviço disponibiliza `GET /api/orders/{id}/status`; o tracking agrega essas leituras para exibição, enquanto o status persistido do pedido vem exclusivamente dos eventos projetados pelo `ms-orders`.
+O inventory reserva os itens do pedido. O invoicing registra uma fatura local. O notification grava uma notificação pendente; o contrato atual contém `cliente_id`, mas não endereço de e-mail, então o envio externo ainda não é realizado. A central web consulta `GET /api/notifications` e marca avisos como lidos por `PATCH /api/notifications/{id}/read` no `ms-notification`. Cada serviço disponibiliza `GET /api/orders/{id}/status`; o tracking agrega essas leituras para exibição, enquanto o status persistido do pedido vem exclusivamente dos eventos projetados pelo `ms-orders`.
 
 ### 3. Health Check (RPC Pattern)
 Para garantir que a comunicação está funcionando, existe um mecanismo de Health Check via RPC (Request-Reply):
