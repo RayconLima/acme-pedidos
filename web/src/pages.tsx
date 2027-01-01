@@ -35,6 +35,9 @@ function orderStatusLabel(status: string): string {
     PROCESSING: 'Em processamento',
     COMPLETED: 'Concluído',
     FAILED: 'Falhou',
+    CANCELLING: 'Cancelando',
+    CANCELLED: 'Cancelado',
+    CANCELLATION_FAILED: 'Cancelamento requer revisão',
     UNAVAILABLE: 'Status indisponível',
   }
 
@@ -43,7 +46,8 @@ function orderStatusLabel(status: string): string {
 
 function orderStatusClass(status: string): string {
   if (status === 'COMPLETED') return 'status-completed'
-  if (status === 'FAILED') return 'status-empty'
+  if (status === 'FAILED' || status === 'CANCELLATION_FAILED') return 'status-empty'
+  if (status === 'CANCELLED') return 'status-neutral'
   if (status === 'UNAVAILABLE') return 'status-neutral'
 
   return 'status-waiting'
@@ -480,6 +484,7 @@ function TimelineStatus({ status }: { status?: ServiceStatus }) {
     pending: 'Pendente',
     completed: 'Concluído',
     failed: 'Falhou',
+    cancelled: 'Cancelado',
     unavailable: 'Indisponível',
   } as const
 

@@ -40,6 +40,13 @@
       "arguments": {}
     },
     {
+      "name": "ms-orders.status.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
       "name": "ms-inventory.queue",
       "vhost": "/",
       "durable": true,
@@ -54,7 +61,28 @@
       "arguments": {}
     },
     {
+      "name": "ms-inventory.cancellations.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
       "name": "ms-shipping.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "ms-shipping.orders.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "ms-shipping.cancellations.queue",
       "vhost": "/",
       "durable": true,
       "auto_delete": false,
@@ -75,6 +103,13 @@
       "arguments": {}
     },
     {
+      "name": "ms-invoicing.cancellations.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
       "name": "ms-notification.queue",
       "vhost": "/",
       "durable": true,
@@ -83,6 +118,13 @@
     },
     {
       "name": "ms-notification.orders.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "ms-notification.cancellations.queue",
       "vhost": "/",
       "durable": true,
       "auto_delete": false,
@@ -96,6 +138,22 @@
       "destination": "ms-inventory.orders.queue",
       "destination_type": "queue",
       "routing_key": "pedido.criado.v1",
+      "arguments": {}
+    },
+    {
+      "source": "acme.events",
+      "vhost": "/",
+      "destination": "ms-inventory.cancellations.queue",
+      "destination_type": "queue",
+      "routing_key": "pedido.cancelado.v1",
+      "arguments": {}
+    },
+    {
+      "source": "acme.events",
+      "vhost": "/",
+      "destination": "ms-orders.status.queue",
+      "destination_type": "queue",
+      "routing_key": "pedido.servico.status.atualizado.v1",
       "arguments": {}
     },
     {
@@ -125,6 +183,22 @@
     {
       "source": "acme.events",
       "vhost": "/",
+      "destination": "ms-shipping.orders.queue",
+      "destination_type": "queue",
+      "routing_key": "pedido.criado.v1",
+      "arguments": {}
+    },
+    {
+      "source": "acme.events",
+      "vhost": "/",
+      "destination": "ms-shipping.cancellations.queue",
+      "destination_type": "queue",
+      "routing_key": "pedido.cancelado.v1",
+      "arguments": {}
+    },
+    {
+      "source": "acme.events",
+      "vhost": "/",
       "destination": "ms-shipping.queue",
       "destination_type": "queue",
       "routing_key": "infra.health.shipping",
@@ -141,6 +215,14 @@
     {
       "source": "acme.events",
       "vhost": "/",
+      "destination": "ms-invoicing.cancellations.queue",
+      "destination_type": "queue",
+      "routing_key": "pedido.cancelado.v1",
+      "arguments": {}
+    },
+    {
+      "source": "acme.events",
+      "vhost": "/",
       "destination": "ms-invoicing.queue",
       "destination_type": "queue",
       "routing_key": "infra.health.invoicing",
@@ -152,6 +234,14 @@
       "destination": "ms-notification.orders.queue",
       "destination_type": "queue",
       "routing_key": "pedido.criado.v1",
+      "arguments": {}
+    },
+    {
+      "source": "acme.events",
+      "vhost": "/",
+      "destination": "ms-notification.cancellations.queue",
+      "destination_type": "queue",
+      "routing_key": "pedido.cancelado.v1",
       "arguments": {}
     },
     {

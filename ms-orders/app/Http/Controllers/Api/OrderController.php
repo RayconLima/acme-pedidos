@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers\Api;
 
+use Acme\EventContracts\Events\PedidoCancelado;
 use Acme\EventContracts\Events\PedidoCriado;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\OrderResource;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\OrderServiceStatus;
 use App\Models\OutboxEvent;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -150,5 +152,80 @@ class OrderController extends Controller
     public function show(string $order): OrderResource
     {
         return OrderResource::make(Order::with(['items', 'client'])->findOrFail($order));
+    }
+
+    public function cancel(Request $request, string $order): JsonResponse
+    {
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        [$orderModel, $statusCode, $error] = DB::transaction(function () use ($order, $validated): array {
+            $orderModel = Order::query()->whereKey($order)->lockForUpdate()->firstOrFail();
+            $shippingStatus = OrderServiceStatus::query()
+                ->where('order_id', $orderModel->id)
+                ->where('service', 'shipping')
+                ->value('status');
+
+            if (in_array($shippingStatus, ['shipped', 'delivered'], true)) {
+                return [null, 409, 'Pedido não pode ser cancelado após o despacho.'];
+            }
+
+            if ($orderModel->status === 'CANCELLING') {
+                return [$orderModel->load(['items', 'client']), 202, null];
+            }
+
+            if ($orderModel->status === 'CANCELLED') {
+                return [$orderModel->load(['items', 'client']), 200, null];
+            }
+
+            if ($orderModel->status === 'CANCELLATION_FAILED') {
+                return [null, 409, 'Cancelamento requer intervenção manual devido a uma compensação incompleta.'];
+            }
+
+            if (! is_string($orderModel->client_id)) {
+                return [null, 409, 'Pedido sem cliente vinculado não pode ser cancelado.'];
+            }
+
+            $orderModel->load('items');
+            $reason = trim($validated['reason'] ?? '');
+            if ($reason === '') {
+                $reason = 'Cancelamento solicitado pelo cliente.';
+            }
+
+            $event = new PedidoCancelado(
+                eventId: (string) Str::uuid(),
+                correlationId: $orderModel->id,
+                source: 'ms-orders',
+                target: '*',
+                occurredAt: now()->toISOString(),
+                pedidoId: $orderModel->id,
+                clienteId: $orderModel->client_id,
+                valorTotal: (float) $orderModel->total_amount,
+                itens: $orderModel->items->map(static fn (OrderItem $item): array => [
+                    'product_id' => $item->product_id,
+                    'quantity' => (int) $item->quantity,
+                ])->all(),
+                motivo: $reason
+            );
+
+            $orderModel->status = 'CANCELLING';
+            $orderModel->save();
+
+            OutboxEvent::create([
+                'id' => $event->eventId(),
+                'aggregate_id' => $orderModel->id,
+                'event_type' => $event->eventType(),
+                'payload' => $event->toArray(),
+            ]);
+
+            return [$orderModel->load(['items', 'client']), 202, null];
+        });
+
+        if ($error !== null) {
+            return response()->json(['message' => $error], $statusCode);
+        }
+
+        return OrderResource::make($orderModel)->response()->setStatusCode($statusCode);
     }
 }

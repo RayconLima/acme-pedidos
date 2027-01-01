@@ -39,6 +39,15 @@ class OrderCreatedConsumerTest extends TestCase
             $table->json('payload');
             $table->timestamps();
         });
+
+        Schema::connection('sqlite')->create('outbox_events', function (Blueprint $table): void {
+            $table->uuid('id')->primary();
+            $table->uuid('aggregate_id');
+            $table->string('event_type');
+            $table->json('payload');
+            $table->timestamp('published_at')->nullable();
+            $table->timestamps();
+        });
     }
 
     public function test_duplicate_order_event_creates_one_pending_notification(): void
@@ -56,12 +65,28 @@ class OrderCreatedConsumerTest extends TestCase
         $this->assertSame('pending', $notification->status);
         $this->assertSame('order_created', $notification->payload['type']);
         $this->assertDatabaseCount('processed_events', 1);
+        $this->assertDatabaseCount('outbox_events', 1);
 
         $this->getJson('/api/orders/'.$notification->order_id.'/status')
             ->assertOk()
             ->assertJsonPath('data.service', 'notification')
             ->assertJsonPath('data.state', 'pending')
             ->assertJsonPath('data.status', 'queued');
+    }
+
+    public function test_cancellation_before_order_processing_prevents_notification_queueing(): void
+    {
+        app(\App\Application\Handlers\OrderCancelledHandler::class)->handle($this->cancellationEvent());
+        app(OrderCreatedHandler::class)->handle($this->orderEvent());
+
+        $notification = OrderNotification::query()->sole();
+        $this->assertSame('cancelled', $notification->status);
+        $this->assertDatabaseCount('outbox_events', 2);
+
+        $this->getJson('/api/orders/'.$notification->order_id.'/status')
+            ->assertOk()
+            ->assertJsonPath('data.state', 'cancelled')
+            ->assertJsonPath('data.status', 'cancelled');
     }
 
     private function orderEvent(): array
@@ -84,6 +109,28 @@ class OrderCreatedConsumerTest extends TestCase
                         'unit_price' => '12.34',
                     ],
                 ],
+            ],
+        ];
+    }
+
+    private function cancellationEvent(): array
+    {
+        return [
+            'event_id' => 'c0a80101-0000-4000-8000-000000000020',
+            'event_type' => \Acme\EventContracts\Events\PedidoCancelado::EVENT_TYPE,
+            'correlation_id' => 'c0a80101-0000-4000-8000-000000000011',
+            'source' => 'ms-orders',
+            'target' => '*',
+            'occurred_at' => '2026-12-25T17:01:00+00:00',
+            'payload' => [
+                'pedido_id' => 'c0a80101-0000-4000-8000-000000000001',
+                'cliente_id' => 'c0a80101-0000-4000-8000-000000000004',
+                'valor_total' => 25.69,
+                'itens' => [[
+                    'product_id' => 'c0a80101-0000-4000-8000-000000000002',
+                    'quantity' => 2,
+                ]],
+                'motivo' => 'Cancelamento de teste.',
             ],
         ];
     }

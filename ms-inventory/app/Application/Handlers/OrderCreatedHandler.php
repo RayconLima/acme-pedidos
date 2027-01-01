@@ -3,6 +3,7 @@
 namespace App\Application\Handlers;
 
 use Acme\EventContracts\Events\PedidoCriado;
+use App\Infrastructure\Messaging\OrderStatusEventRecorder;
 use App\Models\OrderReservation;
 use App\Models\StockItem;
 use InvalidArgumentException;
@@ -10,9 +11,39 @@ use Illuminate\Support\Str;
 
 class OrderCreatedHandler
 {
+    public function __construct(private OrderStatusEventRecorder $statusEvents) {}
+
     public function handle(array $event): void
     {
         $order = $this->orderPayload($event);
+        $existingReservation = OrderReservation::query()->where('order_id', $order['pedido_id'])->first();
+
+        if ($existingReservation?->status === 'cancelled') {
+            $this->statusEvents->record(
+                $order['pedido_id'],
+                $event['event_id'],
+                $event['correlation_id'] ?? $event['event_id'],
+                'cancelled',
+                'cancelled',
+                'Pedido já cancelado; nenhuma reserva foi criada.'
+            );
+
+            return;
+        }
+
+        if ($existingReservation?->status === 'compensation_failed') {
+            $this->statusEvents->record(
+                $order['pedido_id'],
+                $event['event_id'],
+                $event['correlation_id'] ?? $event['event_id'],
+                'failed',
+                'compensation_failed',
+                $existingReservation->message ?? 'A compensação do estoque requer intervenção manual.'
+            );
+
+            return;
+        }
+
         $quantities = [];
 
         foreach ($order['itens'] as $item) {
@@ -71,6 +102,15 @@ class OrderCreatedHandler
             'order_id' => $order['pedido_id'],
             'status' => 'reserved',
         ]);
+
+        $this->statusEvents->record(
+            $order['pedido_id'],
+            $event['event_id'],
+            $event['correlation_id'] ?? $event['event_id'],
+            'completed',
+            'reserved',
+            'Estoque reservado para o pedido.'
+        );
     }
 
     private function orderPayload(array $event): array
@@ -103,5 +143,14 @@ class OrderCreatedHandler
             'status' => 'rejected',
             'message' => $message,
         ]);
+
+        $this->statusEvents->record(
+            $order['pedido_id'],
+            $event['event_id'],
+            $event['correlation_id'] ?? $event['event_id'],
+            'failed',
+            'rejected',
+            $message
+        );
     }
 }

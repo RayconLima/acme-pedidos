@@ -18,12 +18,17 @@ class OrderStatusController extends Controller
                 'state' => match ($invoice?->status) {
                     'issued' => 'completed',
                     'failed' => 'failed',
+                    'cancelled' => 'cancelled',
                     default => 'pending',
                 },
                 'status' => $invoice?->status ?? 'waiting',
-                'message' => $invoice
-                    ? ($invoice->status === 'issued' ? 'Fatura emitida.' : 'Emissão da fatura em andamento.')
-                    : 'Aguardando processamento do pedido pelo faturamento.',
+                'message' => match ($invoice?->status) {
+                    'issued' => 'Fatura emitida.',
+                    'cancelled' => 'Fatura cancelada.',
+                    'failed' => 'A emissão da fatura falhou.',
+                    null => 'Aguardando processamento do pedido pelo faturamento.',
+                    default => 'Emissão da fatura em andamento.',
+                },
                 'updated_at' => $invoice?->updated_at?->toISOString(),
             ],
         ]);

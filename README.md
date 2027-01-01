@@ -33,9 +33,25 @@ O fluxo principal inicia no `ms-orders`:
 3.  Atomicamente, o evento `pedido.criado.v1` é salvo na tabela `outbox_events` (Pattern **Transactional Outbox**).
 4.  O comando `php artisan app:publish-outbox-events` lê a Outbox e publica no exchange do RabbitMQ, marcando os eventos como publicados somente após a confirmação do broker.
 
-Também estão disponíveis `GET /api/orders` (listagem paginada, com busca opcional por referência, cliente ou produto), `GET /api/orders/{id}` (detalhe) e `GET /api/orders/{id}/tracking` (status agregado dos serviços). Cada pedido recebe uma referência pública `AC-...`; os UUIDs permanecem internos.
+Também estão disponíveis `GET /api/orders` (listagem paginada, com busca opcional por referência, cliente ou produto), `GET /api/orders/{id}` (detalhe), `POST /api/orders/{id}/cancel` (solicitação de cancelamento) e `GET /api/orders/{id}/tracking` (leitura dos estados dos serviços). Cada pedido recebe uma referência pública `AC-...`; os UUIDs permanecem internos.
 
-O tracking retorna `overall_status` e sincroniza esse agregado em `orders.status`: `CREATED` enquanto todos aguardam, `PROCESSING` quando há etapas concluídas e outras pendentes, `COMPLETED` quando todas concluem, `FAILED` se algum serviço falhar e `UNAVAILABLE` quando não for possível consultar um serviço. A interface consulta o pedido selecionado e os quatro pedidos recentes a cada 15 segundos; indisponibilidade não é considerada conclusão.
+O status agregado é uma projeção dos eventos `pedido.servico.status.atualizado.v1` recebidos pelo comando `app:consume-order-service-status-updates` no `ms-orders`. Cada serviço grava esses eventos na própria outbox junto com a alteração de negócio; o tracking não altera `orders.status`. A indisponibilidade de um endpoint é apresentada apenas no estado daquele serviço e não é persistida como sucesso ou falha do pedido.
+
+#### Estados e transições do pedido
+
+| Status do pedido | Regra |
+| :--- | :--- |
+| `CREATED` | Nenhuma etapa obrigatória informou progresso. |
+| `PROCESSING` | Ao menos uma etapa obrigatória informou progresso, mas ainda há etapas pendentes. |
+| `COMPLETED` | Estoque reservado (`reserved`), fatura emitida (`issued`) e envio criado (`awaiting_dispatch`) ou despachado. `COMPLETED` significa pronto para despacho; não significa entrega física. |
+| `FAILED` | Uma etapa obrigatória falhou, como estoque rejeitado. Não é provocado por indisponibilidade de rede. |
+| `CANCELLING` | Cancelamento aceito; as compensações estão em processamento. |
+| `CANCELLED` | As compensações de estoque, faturamento e shipping foram confirmadas. |
+| `CANCELLATION_FAILED` | Uma compensação falhou ou o shipping rejeitou o cancelamento após o despacho; exige reconciliação manual. |
+
+Inventory, invoicing e shipping bloqueiam a conclusão. Notification é um efeito posterior: `queued` não bloqueia `COMPLETED`. O cancelamento é aceito até o envio ser despachado; o shipping transita de `awaiting_dispatch` para `shipped` em `POST /api/orders/{id}/dispatch`. A compensação libera o estoque reservado, cancela a fatura e o envio ainda não despachado e cancela a notificação pendente. Se o cancelamento concorrer com o despacho, a resposta do shipping prevalece e uma compensação incompleta fica explícita em `CANCELLATION_FAILED`.
+
+`CREATED` e `PROCESSING` podem avançar para `COMPLETED` ou `FAILED`; antes do despacho, qualquer estado não cancelado pode avançar para `CANCELLING`. `CANCELLING` termina em `CANCELLED` somente após as três compensações obrigatórias, ou em `CANCELLATION_FAILED` se uma delas não puder ser concluída. Eventos duplicados são processados uma vez e eventos mais antigos não substituem um estado mais recente. A interface consulta o pedido selecionado e os quatro pedidos recentes a cada 15 segundos.
 
 Exemplo de criação:
 
@@ -76,11 +92,24 @@ docker compose -f ms-invoicing/docker-compose.yml exec app php artisan app:consu
 docker compose -f ms-notification/docker-compose.yml exec app php artisan app:consume-order-created
 ```
 
-O inventory reserva os itens do pedido. O invoicing registra uma fatura local. O notification
-grava uma notificação pendente; o contrato atual contém `cliente_id`, mas não endereço de e-mail,
-então o envio externo ainda não é realizado. Cada serviço disponibiliza `GET /api/orders/{id}/status`;
-o endpoint de tracking agrega essas respostas sem tratar indisponibilidade como conclusão. O
-shipping registra o recebimento do pedido antes de iniciar a expedição.
+Execute também o consumidor de cancelamentos de cada serviço:
+
+```bash
+docker compose -f ms-inventory/docker-compose.yml exec app php artisan app:consume-order-cancelled
+docker compose -f ms-shipping/docker-compose.yml exec app php artisan app:consume-order-cancelled
+docker compose -f ms-invoicing/docker-compose.yml exec app php artisan app:consume-order-cancelled
+docker compose -f ms-notification/docker-compose.yml exec app php artisan app:consume-order-cancelled
+```
+
+No `ms-orders`, mantenha ativo o projetor de status:
+
+```bash
+docker compose -f ms-orders/docker-compose.yml exec app php artisan app:consume-order-service-status-updates
+```
+
+Os consumidores publicam automaticamente os eventos pendentes da outbox de status após processar mensagens. Se o RabbitMQ estiver indisponível, eles permanecem na outbox e podem ser reenviados com `php artisan app:publish-order-status-events` no serviço correspondente.
+
+O inventory reserva os itens do pedido. O invoicing registra uma fatura local. O notification grava uma notificação pendente; o contrato atual contém `cliente_id`, mas não endereço de e-mail, então o envio externo ainda não é realizado. Cada serviço disponibiliza `GET /api/orders/{id}/status`; o tracking agrega essas leituras para exibição, enquanto o status persistido do pedido vem exclusivamente dos eventos projetados pelo `ms-orders`.
 
 ### 3. Health Check (RPC Pattern)
 Para garantir que a comunicação está funcionando, existe um mecanismo de Health Check via RPC (Request-Reply):

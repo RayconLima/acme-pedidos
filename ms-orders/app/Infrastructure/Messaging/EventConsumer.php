@@ -7,7 +7,7 @@ use PhpAmqpLib\Message\AMQPMessage;
 
 class EventConsumer
 {
-    public function consume(string $routingKey, callable $handler): void
+    public function consume(string $routingKey, callable $handler, ?string $queue = null): void
     {
         $config = config('services.rabbitmq');
 
@@ -22,7 +22,7 @@ class EventConsumer
         $channel = $connection->channel();
 
         $exchange = $config['exchange'];
-        $queue    = $config['queue'];
+        $queue ??= $config['queue'];
 
         $channel->exchange_declare($exchange, 'topic', false, true, false);
         $channel->queue_declare($queue, false, true, false, false);

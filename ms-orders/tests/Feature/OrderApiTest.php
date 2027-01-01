@@ -57,6 +57,20 @@ class OrderApiTest extends TestCase
             $table->timestamps();
         });
 
+        Schema::connection('sqlite')->create('order_service_statuses', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('order_id');
+            $table->string('service');
+            $table->uuid('event_id');
+            $table->uuid('source_event_id');
+            $table->string('state');
+            $table->string('status');
+            $table->text('message');
+            $table->timestamp('occurred_at');
+            $table->timestamps();
+            $table->unique(['order_id', 'service']);
+        });
+
         Client::create([
             'id' => 'c0a80101-0000-4000-8000-000000000001',
             'name' => 'Maria Silva',
@@ -235,5 +249,67 @@ class OrderApiTest extends TestCase
             ->assertOk()
             ->assertJsonCount(0, 'data')
             ->assertJsonPath('meta.total', 0);
+    }
+
+    public function test_cancel_request_sets_cancelling_and_writes_an_idempotent_outbox_event(): void
+    {
+        $orderId = $this->createOrder();
+
+        $this->postJson("/api/orders/{$orderId}/cancel", ['reason' => 'Cliente desistiu.'])
+            ->assertAccepted()
+            ->assertJsonPath('data.status', 'CANCELLING');
+
+        $event = OutboxEvent::query()->where('event_type', 'pedido.cancelado.v1')->sole();
+        $this->assertSame($orderId, $event->aggregate_id);
+        $this->assertSame('Cliente desistiu.', $event->payload['payload']['motivo']);
+        $this->assertSame(
+            'c0a80101-0000-4000-8000-000000000002',
+            $event->payload['payload']['itens'][0]['product_id']
+        );
+
+        $this->postJson("/api/orders/{$orderId}/cancel")
+            ->assertAccepted()
+            ->assertJsonPath('data.status', 'CANCELLING');
+
+        $this->assertDatabaseCount('outbox_events', 2);
+    }
+
+    public function test_cancel_request_is_rejected_after_shipping_is_dispatched(): void
+    {
+        $orderId = $this->createOrder();
+        DB::table('order_service_statuses')->insert([
+            'order_id' => $orderId,
+            'service' => 'shipping',
+            'event_id' => 'c0a80101-0000-4000-8000-000000000010',
+            'source_event_id' => 'c0a80101-0000-4000-8000-000000000011',
+            'state' => 'completed',
+            'status' => 'shipped',
+            'message' => 'Pedido despachado.',
+            'occurred_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->postJson("/api/orders/{$orderId}/cancel")
+            ->assertConflict()
+            ->assertJsonPath('message', 'Pedido não pode ser cancelado após o despacho.');
+
+        $this->assertDatabaseHas('orders', ['id' => $orderId, 'status' => 'CREATED']);
+        $this->assertDatabaseMissing('outbox_events', ['event_type' => 'pedido.cancelado.v1']);
+    }
+
+    private function createOrder(): string
+    {
+        $response = $this->postJson('/api/orders', [
+            'client_id' => 'c0a80101-0000-4000-8000-000000000001',
+            'items' => [[
+                'product_id' => 'c0a80101-0000-4000-8000-000000000002',
+                'product_name' => 'Teclado mecânico',
+                'quantity' => 2,
+                'unit_price' => '12.34',
+            ]],
+        ])->assertCreated();
+
+        return $response->json('data.id');
     }
 }

@@ -17,12 +17,19 @@ class OrderStatusController extends Controller
                 'service' => 'inventory',
                 'state' => match ($reservation?->status) {
                     'reserved' => 'completed',
-                    'rejected' => 'failed',
+                    'rejected', 'compensation_failed' => 'failed',
+                    'cancelled' => 'cancelled',
                     default => 'pending',
                 },
                 'status' => $reservation?->status ?? 'waiting',
-                'message' => $reservation?->message
-                    ?? 'Aguardando processamento do pedido pelo inventário.',
+                'message' => match ($reservation?->status) {
+                    'reserved' => 'Estoque reservado para o pedido.',
+                    'rejected', 'compensation_failed' => $reservation->message
+                        ?? 'A reserva do estoque falhou.',
+                    'cancelled' => 'Reserva de estoque compensada.',
+                    null => 'Aguardando processamento do pedido pelo inventário.',
+                    default => 'O inventário está processando o pedido.',
+                },
                 'updated_at' => $reservation?->updated_at?->toISOString(),
             ],
         ]);

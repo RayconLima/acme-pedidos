@@ -31,14 +31,15 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
     'rabbitmq' => [
-        'host'      => env('RABBITMQ_HOST', 'localhost'),
-        'port'      => env('RABBITMQ_PORT', 5672),
-        'user'      => env('RABBITMQ_USER', 'guest'),
-        'password'  => env('RABBITMQ_PASSWORD', 'guest'),
-        'vhost'     => env('RABBITMQ_VHOST', '/'),
-        'exchange'  => env('RABBITMQ_EXCHANGE', 'acme.events'),
-        'queue'     => env('RABBITMQ_QUEUE', 'ms-invoicing.queue'),
+        'host' => env('RABBITMQ_HOST', 'localhost'),
+        'port' => env('RABBITMQ_PORT', 5672),
+        'user' => env('RABBITMQ_USER', 'guest'),
+        'password' => env('RABBITMQ_PASSWORD', 'guest'),
+        'vhost' => env('RABBITMQ_VHOST', '/'),
+        'exchange' => env('RABBITMQ_EXCHANGE', 'acme.events'),
+        'queue' => env('RABBITMQ_QUEUE', 'ms-invoicing.queue'),
         'orders_queue' => env('RABBITMQ_ORDERS_QUEUE', 'ms-invoicing.orders.queue'),
+        'cancellation_queue' => env('RABBITMQ_CANCELLATION_QUEUE', 'ms-invoicing.cancellations.queue'),
     ],
 
 ];

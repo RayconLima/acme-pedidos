@@ -17,13 +17,19 @@ class OrderStatusController extends Controller
                 'service' => 'shipping',
                 'state' => match ($shipment?->status) {
                     'failed' => 'failed',
-                    'shipped', 'delivered' => 'completed',
+                    'cancelled' => 'cancelled',
+                    'awaiting_dispatch', 'shipped', 'delivered' => 'completed',
                     default => 'pending',
                 },
                 'status' => $shipment?->status ?? 'waiting',
-                'message' => $shipment
-                    ? 'Pedido recebido; aguardando início da expedição.'
-                    : 'Aguardando o recebimento do pedido pelo serviço de expedição.',
+                'message' => match ($shipment?->status) {
+                    'awaiting_dispatch' => 'Envio registrado e pronto para despacho.',
+                    'shipped' => 'Pedido despachado.',
+                    'delivered' => 'Pedido entregue.',
+                    'cancelled' => 'Envio cancelado antes do despacho.',
+                    'failed' => 'O processamento do envio falhou.',
+                    default => 'Aguardando o recebimento do pedido pelo serviço de expedição.',
+                },
                 'updated_at' => $shipment?->updated_at?->toISOString(),
             ],
         ]);
