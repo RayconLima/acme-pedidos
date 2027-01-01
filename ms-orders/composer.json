@@ -6,10 +6,20 @@
     "license": "MIT",
     "require": {
         "php": "^8.2",
+        "acme_pedidos/ms_event_contracts": "@dev",
         "laravel/framework": "^11.9",
         "laravel/tinker": "^2.9",
         "php-amqplib/php-amqplib": "^3.7"
     },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../ms_event_contracts",
+            "options": {
+                "symlink": true
+            }
+        }
+    ],
     "require-dev": {
         "fakerphp/faker": "^1.23",
         "laravel/pint": "^1.13",

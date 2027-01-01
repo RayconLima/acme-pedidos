@@ -56,6 +56,12 @@ class OrderCreatedConsumerTest extends TestCase
         $this->assertSame('pending', $notification->status);
         $this->assertSame('order_created', $notification->payload['type']);
         $this->assertDatabaseCount('processed_events', 1);
+
+        $this->getJson('/api/orders/'.$notification->order_id.'/status')
+            ->assertOk()
+            ->assertJsonPath('data.service', 'notification')
+            ->assertJsonPath('data.state', 'pending')
+            ->assertJsonPath('data.status', 'queued');
     }
 
     private function orderEvent(): array

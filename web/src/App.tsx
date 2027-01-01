@@ -23,13 +23,14 @@ import {
 import {
   archiveClient as archiveClientRequest,
   createClient as createClientRequest,
+  createOrder as createOrderRequest,
   createProduct as createProductRequest,
   getClients,
+  getOrders,
   getProducts,
   restoreClient as restoreClientRequest,
   updateClient as updateClientRequest,
 } from './api'
-import { DEMO_ORDERS } from './demoData'
 import type { Client, Order, Product } from './types'
 import './App.css'
 
@@ -80,6 +81,9 @@ function AppShell({
   productsLoading,
   productsError,
   onRetryProducts,
+  ordersLoading,
+  ordersError,
+  onRetryOrders,
 }: {
   orderCount: number
   clientsLoading: boolean
@@ -88,6 +92,9 @@ function AppShell({
   productsLoading: boolean
   productsError: string
   onRetryProducts: () => void
+  ordersLoading: boolean
+  ordersError: string
+  onRetryOrders: () => void
 }) {
   const location = useLocation()
   const navigate = useNavigate()
@@ -150,7 +157,7 @@ function AppShell({
               <small>API</small>
             </div>
           ))}
-          <p className="service-status-note">Integrações ainda não conectadas</p>
+          <p className="service-status-note">Status disponíveis nos pedidos</p>
         </section>
 
         <div className="sidebar-bottom">
@@ -193,8 +200,12 @@ function AppShell({
         <main className="page-content">
           <div className="preview-notice" role="note">
             <span className="preview-notice-icon" aria-hidden="true">i</span>
-            <p><strong>{clientsLoading ? 'Carregando clientes.' : clientsError ? 'Cadastro de clientes indisponível.' : 'Clientes conectados à API.'}</strong> <strong>{productsLoading ? 'Carregando produtos.' : productsError ? 'Catálogo indisponível.' : 'Produtos conectados à API.'}</strong> Pedidos ainda são exemplos locais.
-              A timeline só avança após confirmação dos eventos.</p>
+            <p>
+              <strong>{clientsLoading ? 'Carregando clientes.' : clientsError ? 'Cadastro de clientes indisponível.' : 'Clientes conectados à API.'}</strong>{' '}
+              <strong>{productsLoading ? 'Carregando produtos.' : productsError ? 'Catálogo indisponível.' : 'Produtos conectados à API.'}</strong>{' '}
+              <strong>{ordersLoading ? 'Carregando pedidos.' : ordersError ? 'Pedidos indisponíveis.' : 'Pedidos persistidos via API.'}</strong>{' '}
+              A timeline só avança após confirmação dos serviços.
+            </p>
           </div>
           {clientsError && location.pathname !== '/clientes' && (
             <div className="client-load-error" role="alert">
@@ -208,6 +219,12 @@ function AppShell({
               <button className="button button-light" onClick={onRetryProducts} type="button">Tentar novamente</button>
             </div>
           )}
+          {ordersError && location.pathname !== '/pedidos' && (
+            <div className="client-load-error" role="alert">
+              <span>{ordersError}</span>
+              <button className="button button-light" onClick={onRetryOrders} type="button">Tentar novamente</button>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>
@@ -216,6 +233,7 @@ function AppShell({
 }
 
 function AppRoutes() {
+  const location = useLocation()
   const [clients, setClients] = useState<Client[]>([])
   const [clientsLoading, setClientsLoading] = useState(true)
   const [clientsError, setClientsError] = useState('')
@@ -224,7 +242,18 @@ function AppRoutes() {
   const [productsLoading, setProductsLoading] = useState(true)
   const [productsError, setProductsError] = useState('')
   const [productsRetry, setProductsRetry] = useState(0)
-  const [orders, setOrders] = useState<Order[]>(DEMO_ORDERS)
+  const [orders, setOrders] = useState<Order[]>([])
+  const [ordersError, setOrdersError] = useState('')
+  const [ordersRetry, setOrdersRetry] = useState(0)
+  const [ordersLoadedRequest, setOrdersLoadedRequest] = useState('')
+  const [orderTotal, setOrderTotal] = useState(0)
+  const [allOrderTotal, setAllOrderTotal] = useState(0)
+  const [orderLastPage, setOrderLastPage] = useState(1)
+  const orderSearch = new URLSearchParams(location.search).get('busca') ?? ''
+  const requestedPage = Number(new URLSearchParams(location.search).get('page') ?? '1')
+  const orderPage = Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
+  const ordersRequestKey = JSON.stringify([orderSearch, orderPage, ordersRetry])
+  const ordersLoading = ordersLoadedRequest !== ordersRequestKey
 
   useEffect(() => {
     const controller = new AbortController()
@@ -264,6 +293,33 @@ function AppRoutes() {
     return () => controller.abort()
   }, [productsRetry])
 
+  useEffect(() => {
+    const controller = new AbortController()
+
+    void getOrders(orderSearch, orderPage, controller.signal)
+      .then((result) => {
+        setOrders(result.data)
+        setOrderTotal(result.total)
+        if (!orderSearch) {
+          setAllOrderTotal(result.total)
+        }
+        setOrderLastPage(result.lastPage)
+        setOrdersError('')
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setOrdersError(error instanceof Error ? error.message : 'Não foi possível carregar os pedidos.')
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setOrdersLoadedRequest(ordersRequestKey)
+        }
+      })
+
+    return () => controller.abort()
+  }, [orderSearch, orderPage, ordersRequestKey, ordersRetry])
+
   function retryClients() {
     setClientsLoading(true)
     setClientsError('')
@@ -274,6 +330,11 @@ function AppRoutes() {
     setProductsLoading(true)
     setProductsError('')
     setProductsRetry((current) => current + 1)
+  }
+
+  function retryOrders() {
+    setOrdersError('')
+    setOrdersRetry((current) => current + 1)
   }
 
   async function createClient(input: NewClientInput): Promise<Client> {
@@ -308,19 +369,13 @@ function AppRoutes() {
     return product
   }
 
-  function createOrder(input: NewOrderInput): Order {
-    const latestNumber = orders.reduce((highest, order) => {
-      const orderNumber = Number(order.reference.replace('AC-', ''))
-      return Number.isFinite(orderNumber) ? Math.max(highest, orderNumber) : highest
-    }, 1048)
-    const order: Order = {
-      ...input,
-      id: crypto.randomUUID(),
-      reference: `AC-${latestNumber + 1}`,
-      createdAt: new Date().toISOString(),
-      tracking: 'awaiting',
+  async function createOrder(input: NewOrderInput): Promise<Order> {
+    const order = await createOrderRequest(input)
+    setOrders((current) => [order, ...current].slice(0, 20))
+    if (!orderSearch) {
+      setOrderTotal((current) => current + 1)
     }
-    setOrders((current) => [order, ...current])
+    setAllOrderTotal((current) => current + 1)
     return order
   }
 
@@ -333,15 +388,43 @@ function AppRoutes() {
             clientsLoading={clientsLoading}
             onRetryClients={retryClients}
             onRetryProducts={retryProducts}
-            orderCount={orders.length}
+            onRetryOrders={retryOrders}
+            orderCount={allOrderTotal}
+            ordersError={ordersError}
+            ordersLoading={ordersLoading}
             productsError={productsError}
             productsLoading={productsLoading}
           />
         }
       >
         <Route index element={<Navigate replace to="/visao-geral" />} />
-        <Route element={<DashboardPage clients={clients.filter((client) => client.is_active)} orders={orders} products={products} />} path="/visao-geral" />
-        <Route element={<OrdersPage clients={clients} orders={orders} />} path="/pedidos" />
+        <Route
+          element={
+            <DashboardPage
+              clients={clients.filter((client) => client.is_active)}
+              orderCount={allOrderTotal}
+              orders={orders}
+              products={products}
+            />
+          }
+          path="/visao-geral"
+        />
+        <Route
+          element={
+            <OrdersPage
+              key={orderSearch}
+              clients={clients}
+              currentPage={orderPage}
+              error={ordersError}
+              isLoading={ordersLoading}
+              lastPage={orderLastPage}
+              onRetry={retryOrders}
+              orders={orders}
+              total={orderTotal}
+            />
+          }
+          path="/pedidos"
+        />
         <Route
           element={
             <NewOrderPage

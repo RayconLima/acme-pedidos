@@ -33,7 +33,9 @@ O fluxo principal inicia no `ms-orders`:
 3.  Atomicamente, o evento `pedido.criado.v1` é salvo na tabela `outbox_events` (Pattern **Transactional Outbox**).
 4.  O comando `php artisan app:publish-outbox-events` lê a Outbox e publica no exchange do RabbitMQ, marcando os eventos como publicados somente após a confirmação do broker.
 
-Também estão disponíveis `GET /api/orders` (listagem paginada) e `GET /api/orders/{id}` (detalhe).
+Também estão disponíveis `GET /api/orders` (listagem paginada, com busca opcional por referência, cliente ou produto), `GET /api/orders/{id}` (detalhe) e `GET /api/orders/{id}/tracking` (status agregado dos serviços). Cada pedido recebe uma referência pública `AC-...`; os UUIDs permanecem internos.
+
+O tracking retorna `overall_status` e sincroniza esse agregado em `orders.status`: `CREATED` enquanto todos aguardam, `PROCESSING` quando há etapas concluídas e outras pendentes, `COMPLETED` quando todas concluem, `FAILED` se algum serviço falhar e `UNAVAILABLE` quando não for possível consultar um serviço. A interface consulta o pedido selecionado e os quatro pedidos recentes a cada 15 segundos; indisponibilidade não é considerada conclusão.
 
 Exemplo de criação:
 
@@ -43,6 +45,7 @@ Exemplo de criação:
   "items": [
     {
       "product_id": "c0a80101-0000-4000-8000-000000000002",
+      "product_name": "Teclado mecânico",
       "quantity": 2,
       "unit_price": "50.00"
     }
@@ -68,15 +71,16 @@ Os consumidores de negócio usam filas próprias, separadas das filas de health-
 
 ```bash
 docker compose -f ms-inventory/docker-compose.yml exec app php artisan app:consume-order-created
+docker compose -f ms-shipping/docker-compose.yml exec app php artisan app:consume-order-created
 docker compose -f ms-invoicing/docker-compose.yml exec app php artisan app:consume-order-created
 docker compose -f ms-notification/docker-compose.yml exec app php artisan app:consume-order-created
 ```
 
 O inventory reserva os itens do pedido. O invoicing registra uma fatura local. O notification
 grava uma notificação pendente; o contrato atual contém `cliente_id`, mas não endereço de e-mail,
-então o envio externo ainda não é realizado. Os três consumidores compartilham a coordenação de
-idempotência em `ms_event_contracts`, mantendo a gravação e a reação de negócio em transações dos
-respectivos bancos.
+então o envio externo ainda não é realizado. Cada serviço disponibiliza `GET /api/orders/{id}/status`;
+o endpoint de tracking agrega essas respostas sem tratar indisponibilidade como conclusão. O
+shipping registra o recebimento do pedido antes de iniciar a expedição.
 
 ### 3. Health Check (RPC Pattern)
 Para garantir que a comunicação está funcionando, existe um mecanismo de Health Check via RPC (Request-Reply):

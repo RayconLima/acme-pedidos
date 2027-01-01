@@ -11,9 +11,10 @@ use Throwable;
 
 class EventConsumer
 {
-    public function consume(string $routingKey, callable $handler): void
+    public function consume(string $routingKey, callable $handler, ?string $queue = null): void
     {
         $config = config('services.rabbitmq');
+        $queue ??= $config['queue'];
 
         $connection = new AMQPStreamConnection(
             $config['host'],
@@ -34,7 +35,7 @@ class EventConsumer
         );
 
         $channel->queue_declare(
-            $config['queue'],
+            $queue,
             false,
             true,
             false,
@@ -42,13 +43,13 @@ class EventConsumer
         );
 
         $channel->queue_bind(
-            $config['queue'],
+            $queue,
             $config['exchange'],
             $routingKey
         );
 
         $channel->basic_consume(
-            $config['queue'],
+            $queue,
             '',
             false,
             false,

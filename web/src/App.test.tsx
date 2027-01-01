@@ -2,7 +2,19 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { DEMO_CLIENTS, DEMO_PRODUCTS } from './demoData'
+import { DEMO_CLIENTS, DEMO_ORDERS, DEMO_PRODUCTS } from './demoData'
+import type { Client, Order } from './types'
+
+interface ApiOrderFixture {
+  id: string
+  reference: string
+  client_id: string
+  client: { id: string; name: string; email: string } | null
+  status: string
+  total_amount: string
+  items: { product_id: string; product_name: string; quantity: number; unit_price: string }[]
+  created_at: string
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -11,17 +23,39 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+function apiOrder(order: Order, clients: Client[]): ApiOrderFixture {
+  const client = clients.find((entry) => entry.id === order.clientId)
+  const total = order.items.reduce((sum, item) => sum + item.quantity * item.unitPriceCents, 0)
+  return {
+    id: order.id,
+    reference: order.reference,
+    client_id: order.clientId ?? '',
+    client: client ? { id: client.id, name: client.name, email: client.email } : null,
+    status: order.status,
+    total_amount: (total / 100).toFixed(2),
+    items: order.items.map((item) => ({
+      product_id: item.productId,
+      product_name: item.productName,
+      quantity: item.quantity,
+      unit_price: (item.unitPriceCents / 100).toFixed(2),
+    })),
+    created_at: order.createdAt,
+  }
+}
+
 describe('Acme Pedidos interface', () => {
   let nextId: number
   let fetchMock: ReturnType<typeof vi.fn>
   let mockClients: typeof DEMO_CLIENTS
   let mockProducts: typeof DEMO_PRODUCTS
+  let mockOrders: ApiOrderFixture[]
   let rejectClientCreate: boolean
 
   beforeEach(() => {
     nextId = 0
     mockClients = DEMO_CLIENTS.map((client) => ({ ...client }))
     mockProducts = DEMO_PRODUCTS.map((product) => ({ ...product }))
+    mockOrders = DEMO_ORDERS.map((order) => apiOrder(order, mockClients))
     rejectClientCreate = false
     window.history.replaceState({}, '', '/visao-geral')
     vi.stubGlobal('crypto', { randomUUID: () => `local-id-${++nextId}` })
@@ -42,6 +76,80 @@ describe('Acme Pedidos interface', () => {
             stock: product.stock,
           })),
         })
+      }
+
+      if (method === 'GET' && path.startsWith('/api/orders?')) {
+        const url = new URL(path, 'http://localhost')
+        const query = (url.searchParams.get('busca') ?? '').toLocaleLowerCase('pt-BR')
+        const filtered = mockOrders.filter((order) => {
+          const searchText = [
+            order.reference,
+            order.client?.name ?? '',
+            ...order.items.map((item) => item.product_name),
+          ].join(' ').toLocaleLowerCase('pt-BR')
+          return searchText.includes(query)
+        })
+        const page = Number(url.searchParams.get('page') ?? '1')
+        const pageItems = filtered.slice((page - 1) * 20, page * 20)
+        return jsonResponse({
+          data: pageItems,
+          meta: { current_page: page, last_page: Math.max(1, Math.ceil(filtered.length / 20)), total: filtered.length },
+        })
+      }
+
+      if (method === 'GET' && path.endsWith('/tracking')) {
+        const orderId = path.split('/').at(-2)
+        const order = mockOrders.find((entry) => entry.id === orderId)
+        if (!order) {
+          return jsonResponse({ message: 'Not found' }, 404)
+        }
+        const status = (service: string) => ({
+          service,
+          state: service === 'inventory' || service === 'invoicing' ? 'completed' : 'pending',
+          status: service === 'inventory'
+            ? 'reserved'
+            : service === 'invoicing'
+              ? 'issued'
+              : service === 'shipping'
+                ? 'awaiting_dispatch'
+                : 'queued',
+          message: 'Aguardando processamento.',
+          updated_at: null,
+        })
+        return jsonResponse({
+          data: {
+            order,
+            overall_status: 'PROCESSING',
+            services: {
+              inventory: status('inventory'),
+              shipping: status('shipping'),
+              invoicing: status('invoicing'),
+              notification: status('notification'),
+            },
+            checked_at: '2026-12-26T13:20:00.000Z',
+          },
+        })
+      }
+
+      if (method === 'POST' && path === '/api/orders') {
+        const payload = JSON.parse(String(init?.body)) as {
+          client_id: string
+          items: { product_id: string; product_name: string; quantity: number; unit_price: string }[]
+        }
+        const client = mockClients.find((entry) => entry.id === payload.client_id)
+        const highest = mockOrders.reduce((value, order) => Math.max(value, Number(order.reference.slice(3)) || 0), 0)
+        const order: ApiOrderFixture = {
+          id: `order-id-${++nextId}`,
+          reference: `AC-${highest + 1}`,
+          client_id: payload.client_id,
+          client: client ? { id: client.id, name: client.name, email: client.email } : null,
+          status: 'CREATED',
+          total_amount: payload.items.reduce((total, item) => total + Number(item.unit_price) * item.quantity, 0).toFixed(2),
+          items: payload.items,
+          created_at: '2026-12-27T12:00:00.000Z',
+        }
+        mockOrders = [order, ...mockOrders]
+        return jsonResponse({ data: order }, 201)
       }
 
       if (method === 'POST' && path === '/api/clients') {
@@ -130,16 +238,18 @@ describe('Acme Pedidos interface', () => {
     window.history.replaceState({}, '', '/pedidos')
     render(<App />)
 
-    await user.click(screen.getByRole('button', { name: 'AC-1048' }))
+    await user.click(await screen.findByRole('button', { name: 'AC-1048' }))
 
     expect(screen.getByRole('heading', { name: 'AC-1048' })).toBeInTheDocument()
-    expect(screen.getAllByText('Aguardando evento')).toHaveLength(4)
+    expect(await screen.findAllByText('Em processamento')).toHaveLength(2)
+    expect(screen.getByText('Concluído · reserved')).toBeInTheDocument()
+    expect(screen.getByText('Pendente · awaiting_dispatch')).toBeInTheDocument()
     expect(screen.getAllByText('Maria Silva').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Teclado mecânico').length).toBeGreaterThan(0)
     expect(document.body.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i)
   })
 
-  it('creates a local order by selecting a client and product by name', async () => {
+  it('creates a persisted order by selecting a client and product by name', async () => {
     const user = userEvent.setup()
     window.history.replaceState({}, '', '/pedidos/novo')
     render(<App />)
@@ -153,6 +263,18 @@ describe('Acme Pedidos interface', () => {
     expect(screen.getAllByText('Maria Silva').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Teclado mecânico').length).toBeGreaterThan(0)
     expect(screen.getAllByText(/289,90/).length).toBeGreaterThan(0)
+    expect(fetchMock).toHaveBeenCalledWith('/api/orders', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({
+        client_id: '9f67a0f3-76fc-46b7-a47d-21b7346ee103',
+        items: [{
+          product_id: 'product-keyboard',
+          product_name: 'Teclado mecânico',
+          quantity: 1,
+          unit_price: '289.90',
+        }],
+      }),
+    }))
     expect(document.body.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i)
   })
 

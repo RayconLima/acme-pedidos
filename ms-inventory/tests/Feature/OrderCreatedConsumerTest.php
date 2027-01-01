@@ -5,11 +5,11 @@ namespace Tests\Feature;
 use Acme\EventContracts\Events\PedidoCriado;
 use Acme\EventContracts\Processing\IdempotentEventProcessor;
 use App\Application\Handlers\OrderCreatedHandler;
+use App\Models\OrderReservation;
 use App\Models\StockItem;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
-use RuntimeException;
 use Tests\TestCase;
 
 class OrderCreatedConsumerTest extends TestCase
@@ -38,6 +38,15 @@ class OrderCreatedConsumerTest extends TestCase
             $table->decimal('quantity_reserved', 12, 2);
             $table->timestamps();
         });
+
+        Schema::connection('sqlite')->create('order_reservations', function (Blueprint $table): void {
+            $table->uuid('id')->primary();
+            $table->uuid('event_id')->unique();
+            $table->uuid('order_id')->unique();
+            $table->string('status', 20);
+            $table->text('message')->nullable();
+            $table->timestamps();
+        });
     }
 
     public function test_duplicate_order_event_reserves_stock_only_once(): void
@@ -59,10 +68,17 @@ class OrderCreatedConsumerTest extends TestCase
         $stock = StockItem::query()->sole();
         $this->assertEquals(8, $stock->quantity_available);
         $this->assertEquals(2, $stock->quantity_reserved);
+        $this->assertSame('reserved', OrderReservation::query()->sole()->status);
         $this->assertDatabaseCount('processed_events', 1);
+
+        $this->getJson('/api/orders/c0a80101-0000-4000-8000-000000000001/status')
+            ->assertOk()
+            ->assertJsonPath('data.service', 'inventory')
+            ->assertJsonPath('data.state', 'completed')
+            ->assertJsonPath('data.status', 'reserved');
     }
 
-    public function test_insufficient_stock_rolls_back_all_reservations_and_idempotency_record(): void
+    public function test_insufficient_stock_is_recorded_without_partial_reservations(): void
     {
         StockItem::create([
             'id_product' => 'c0a80101-0000-4000-8000-000000000002',
@@ -88,20 +104,31 @@ class OrderCreatedConsumerTest extends TestCase
             ],
         ]);
 
-        try {
-            app(IdempotentEventProcessor::class)->process(
-                $event,
-                fn (array $message) => app(OrderCreatedHandler::class)->handle($message)
-            );
-            $this->fail('Insufficient stock should fail event processing.');
-        } catch (RuntimeException $exception) {
-            $this->assertStringContainsString('Insufficient stock', $exception->getMessage());
-        }
+        $this->assertTrue(app(IdempotentEventProcessor::class)->process(
+            $event,
+            fn (array $message) => app(OrderCreatedHandler::class)->handle($message)
+        ));
 
         $firstStock = StockItem::query()->where('id_product', 'c0a80101-0000-4000-8000-000000000002')->sole();
         $this->assertEquals(5, $firstStock->quantity_available);
         $this->assertEquals(0, $firstStock->quantity_reserved);
-        $this->assertDatabaseCount('processed_events', 0);
+        $reservation = OrderReservation::query()->sole();
+        $this->assertSame('rejected', $reservation->status);
+        $this->assertStringContainsString('Estoque insuficiente', $reservation->message);
+        $this->assertDatabaseCount('processed_events', 1);
+        $this->getJson('/api/orders/c0a80101-0000-4000-8000-000000000001/status')
+            ->assertOk()
+            ->assertJsonPath('data.state', 'failed')
+            ->assertJsonPath('data.status', 'rejected');
+    }
+
+    public function test_status_endpoint_reports_pending_before_inventory_processes_the_order(): void
+    {
+        $this->getJson('/api/orders/c0a80101-0000-4000-8000-000000000001/status')
+            ->assertOk()
+            ->assertJsonPath('data.service', 'inventory')
+            ->assertJsonPath('data.state', 'pending')
+            ->assertJsonPath('data.status', 'waiting');
     }
 
     private function orderEvent(?array $items = null): array

@@ -1,32 +1,32 @@
-import type { Client, NewClientInput, NewProductInput, Product } from './types'
+import type { Client, NewClientInput, NewProductInput, NewOrderInput, Order, Product } from './types'
 
 export type ServiceState = 'pending' | 'completed' | 'failed' | 'unavailable'
 export type ServiceName = 'inventory' | 'shipping' | 'invoicing' | 'notification'
+export type OverallOrderStatus = 'CREATED' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'UNAVAILABLE'
 
-export interface OrderItemInput {
+interface ApiOrderItem {
   product_id: string
+  product_name: string | null
   quantity: number
   unit_price: string
 }
 
-export interface CreateOrderInput {
-  client_id: string
-  items: OrderItemInput[]
-}
-
-export interface OrderItem {
-  product_id: string
-  quantity: number
-  unit_price: string
-}
-
-export interface Order {
+interface ApiOrder {
   id: string
-  client_id: string
+  reference: string
+  client_id: string | null
   status: string
   total_amount: string
-  items: OrderItem[]
+  client: { id: string; name: string; email: string } | null
+  items: ApiOrderItem[]
   created_at: string
+}
+
+export interface OrderPage {
+  data: Order[]
+  currentPage: number
+  lastPage: number
+  total: number
 }
 
 export interface ServiceStatus {
@@ -40,6 +40,7 @@ export interface ServiceStatus {
 export interface OrderTracking {
   order: Order
   services: Record<ServiceName, ServiceStatus>
+  overallStatus: OverallOrderStatus
   checked_at: string
 }
 
@@ -163,11 +164,16 @@ async function requestClient(path: string, method: string, input?: NewClientInpu
   return body.data
 }
 
-export async function createOrder(input: CreateOrderInput): Promise<Order> {
-  const response = await fetch(`${API_BASE_URL}/orders`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(input),
+export async function getOrders(search: string, page: number, signal?: AbortSignal): Promise<OrderPage> {
+  const params = new URLSearchParams()
+  if (search.trim()) {
+    params.set('busca', search.trim())
+  }
+  params.set('page', String(page))
+
+  const response = await fetch(`${API_BASE_URL}/orders?${params.toString()}`, {
+    headers: { Accept: 'application/json' },
+    signal,
   })
   const body = await readJson(response)
 
@@ -175,11 +181,51 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
     throw new ApiError(getResponseMessage(body), response.status)
   }
 
-  if (!isRecord(body) || !isOrder(body.data)) {
+  if (
+    !isRecord(body)
+    || !Array.isArray(body.data)
+    || !body.data.every(isApiOrder)
+    || !isRecord(body.meta)
+    || typeof body.meta.current_page !== 'number'
+    || typeof body.meta.last_page !== 'number'
+    || typeof body.meta.total !== 'number'
+  ) {
+    throw new ApiError('A API retornou pedidos em formato inválido.', response.status)
+  }
+
+  return {
+    data: body.data.map(toOrder),
+    currentPage: body.meta.current_page,
+    lastPage: body.meta.last_page,
+    total: body.meta.total,
+  }
+}
+
+export async function createOrder(input: NewOrderInput): Promise<Order> {
+  const response = await fetch(`${API_BASE_URL}/orders`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      client_id: input.clientId,
+      items: input.items.map((item) => ({
+        product_id: item.productId,
+        product_name: item.productName,
+        quantity: item.quantity,
+        unit_price: (item.unitPriceCents / 100).toFixed(2),
+      })),
+    }),
+  })
+  const body = await readJson(response)
+
+  if (!response.ok) {
+    throw new ApiError(getResponseMessage(body), response.status)
+  }
+
+  if (!isRecord(body) || !isApiOrder(body.data)) {
     throw new ApiError('A API retornou um pedido em formato inválido.', response.status)
   }
 
-  return body.data
+  return toOrder(body.data)
 }
 
 export async function getOrderTracking(orderId: string, signal?: AbortSignal): Promise<OrderTracking> {
@@ -197,7 +243,11 @@ export async function getOrderTracking(orderId: string, signal?: AbortSignal): P
     throw new ApiError('A API retornou o acompanhamento em formato inválido.', response.status)
   }
 
-  return body.data
+  return {
+    ...body.data,
+    order: toOrder(body.data.order),
+    overallStatus: body.data.overall_status,
+  }
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -237,25 +287,50 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function isOrder(value: unknown): value is Order {
+function isApiOrder(value: unknown): value is ApiOrder {
   if (!isRecord(value)) {
     return false
   }
 
   return typeof value.id === 'string'
-    && typeof value.client_id === 'string'
+    && typeof value.reference === 'string'
+    && (typeof value.client_id === 'string' || value.client_id === null)
     && typeof value.status === 'string'
     && typeof value.total_amount === 'string'
     && typeof value.created_at === 'string'
+    && (value.client === null || (
+      isRecord(value.client)
+      && typeof value.client.id === 'string'
+      && typeof value.client.name === 'string'
+      && typeof value.client.email === 'string'
+    ))
     && Array.isArray(value.items)
-    && value.items.every(isOrderItem)
+    && value.items.every(isApiOrderItem)
 }
 
-function isOrderItem(value: unknown): value is OrderItem {
+function isApiOrderItem(value: unknown): value is ApiOrderItem {
   return isRecord(value)
     && typeof value.product_id === 'string'
+    && (typeof value.product_name === 'string' || value.product_name === null)
     && typeof value.quantity === 'number'
     && typeof value.unit_price === 'string'
+}
+
+function toOrder(value: ApiOrder): Order {
+  return {
+    id: value.id,
+    reference: value.reference,
+    clientId: value.client_id,
+    clientName: value.client?.name ?? 'Cliente não cadastrado',
+    status: value.status,
+    createdAt: value.created_at,
+    items: value.items.map((item) => ({
+      productId: item.product_id,
+      productName: item.product_name ?? 'Produto não identificado',
+      quantity: item.quantity,
+      unitPriceCents: Math.round(Number(item.unit_price) * 100),
+    })),
+  }
 }
 
 function isClient(value: unknown): value is Client {
@@ -299,14 +374,25 @@ function isServiceStatus(value: unknown, service: ServiceName): value is Service
     && (typeof value.updated_at === 'string' || value.updated_at === null)
 }
 
-function isOrderTracking(value: unknown): value is OrderTracking {
-  if (!isRecord(value) || !isOrder(value.order) || !isRecord(value.services)) {
+function isOrderTracking(
+  value: unknown,
+): value is Omit<OrderTracking, 'order' | 'overallStatus'> & { order: ApiOrder; overall_status: OverallOrderStatus } {
+  if (!isRecord(value) || !isApiOrder(value.order) || !isRecord(value.services)) {
     return false
   }
 
   const services: ServiceName[] = ['inventory', 'shipping', 'invoicing', 'notification']
   const serviceStatuses = value.services
 
-  return services.every((service) => isServiceStatus(serviceStatuses[service], service))
+  return isOverallOrderStatus(value.overall_status)
+    && services.every((service) => isServiceStatus(serviceStatuses[service], service))
     && typeof value.checked_at === 'string'
+}
+
+function isOverallOrderStatus(value: unknown): value is OverallOrderStatus {
+  return value === 'CREATED'
+    || value === 'PROCESSING'
+    || value === 'COMPLETED'
+    || value === 'FAILED'
+    || value === 'UNAVAILABLE'
 }

@@ -18,6 +18,7 @@ class Order extends Model
 
     protected $fillable = [
         'id',
+        'reference',
         'client_id',
         'status',
         'total_amount',

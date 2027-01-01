@@ -23,12 +23,16 @@ export interface OrderItem {
 export interface Order {
   id: string
   reference: string
-  clientId: string
+  clientId: string | null
+  clientName: string
   createdAt: string
   items: OrderItem[]
-  tracking: 'awaiting'
+  status: string
 }
 
 export type NewClientInput = Pick<Client, 'name' | 'email'>
 export type NewProductInput = Omit<Product, 'id'>
-export type NewOrderInput = Omit<Order, 'id' | 'reference' | 'createdAt' | 'tracking'>
+export interface NewOrderInput {
+  clientId: string
+  items: OrderItem[]
+}

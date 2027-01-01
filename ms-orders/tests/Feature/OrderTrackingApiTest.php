@@ -40,6 +40,7 @@ class OrderTrackingApiTest extends TestCase
 
         Schema::connection('sqlite')->create('orders', function (Blueprint $table): void {
             $table->uuid('id')->primary();
+            $table->string('reference')->nullable()->unique();
             $table->uuid('client_id')->nullable();
             $table->string('status');
             $table->decimal('total_amount', 10, 2);
@@ -57,6 +58,7 @@ class OrderTrackingApiTest extends TestCase
             $table->uuid('id')->primary();
             $table->uuid('order_id');
             $table->uuid('product_id');
+            $table->string('product_name')->nullable();
             $table->integer('quantity');
             $table->decimal('unit_price', 10, 2);
             $table->timestamps();
@@ -85,9 +87,12 @@ class OrderTrackingApiTest extends TestCase
             ->assertJsonPath('data.services.inventory.state', 'completed')
             ->assertJsonPath('data.services.shipping.status', 'awaiting_dispatch')
             ->assertJsonPath('data.services.invoicing.status', 'issued')
-            ->assertJsonPath('data.services.notification.state', 'pending');
+            ->assertJsonPath('data.services.notification.state', 'pending')
+            ->assertJsonPath('data.overall_status', 'PROCESSING')
+            ->assertJsonPath('data.order.status', 'PROCESSING');
 
         Http::assertSentCount(4);
+        $this->assertDatabaseHas('orders', ['id' => self::ORDER_ID, 'status' => 'PROCESSING']);
     }
 
     public function test_unavailable_service_is_reported_without_hiding_other_service_statuses(): void
@@ -108,7 +113,72 @@ class OrderTrackingApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.services.inventory.state', 'unavailable')
             ->assertJsonPath('data.services.inventory.service', 'inventory')
-            ->assertJsonPath('data.services.shipping.state', 'pending');
+            ->assertJsonPath('data.services.shipping.state', 'pending')
+            ->assertJsonPath('data.overall_status', 'UNAVAILABLE')
+            ->assertJsonPath('data.order.status', 'UNAVAILABLE');
+    }
+
+    public function test_tracking_reports_completed_only_when_all_services_complete(): void
+    {
+        Order::create([
+            'id' => self::ORDER_ID,
+            'client_id' => 'c0a80101-0000-4000-8000-000000000004',
+            'status' => 'CREATED',
+            'total_amount' => '25.69',
+        ]);
+
+        Http::fake([
+            'http://inventory.test/*' => Http::response(['data' => $this->serviceStatus('inventory', 'completed', 'done')]),
+            'http://shipping.test/*' => Http::response(['data' => $this->serviceStatus('shipping', 'completed', 'done')]),
+            'http://invoicing.test/*' => Http::response(['data' => $this->serviceStatus('invoicing', 'completed', 'done')]),
+            'http://notification.test/*' => Http::response(['data' => $this->serviceStatus('notification', 'completed', 'done')]),
+        ]);
+
+        $this->getJson('/api/orders/'.self::ORDER_ID.'/tracking')
+            ->assertOk()
+            ->assertJsonPath('data.overall_status', 'COMPLETED')
+            ->assertJsonPath('data.order.status', 'COMPLETED');
+    }
+
+    public function test_tracking_reports_created_while_all_services_are_pending(): void
+    {
+        Order::create([
+            'id' => self::ORDER_ID,
+            'client_id' => 'c0a80101-0000-4000-8000-000000000004',
+            'status' => 'CREATED',
+            'total_amount' => '25.69',
+        ]);
+
+        Http::fake([
+            'http://inventory.test/*' => Http::response(['data' => $this->serviceStatus('inventory', 'pending', 'waiting')]),
+            'http://shipping.test/*' => Http::response(['data' => $this->serviceStatus('shipping', 'pending', 'waiting')]),
+            'http://invoicing.test/*' => Http::response(['data' => $this->serviceStatus('invoicing', 'pending', 'waiting')]),
+            'http://notification.test/*' => Http::response(['data' => $this->serviceStatus('notification', 'pending', 'waiting')]),
+        ]);
+
+        $this->getJson('/api/orders/'.self::ORDER_ID.'/tracking')
+            ->assertOk()
+            ->assertJsonPath('data.overall_status', 'CREATED');
+    }
+
+    public function test_tracking_reports_failed_when_a_service_fails(): void
+    {
+        Order::create([
+            'id' => self::ORDER_ID,
+            'client_id' => 'c0a80101-0000-4000-8000-000000000004',
+            'status' => 'CREATED',
+            'total_amount' => '25.69',
+        ]);
+
+        Http::fake([
+            'http://inventory.test/*' => Http::response(['data' => $this->serviceStatus('inventory', 'failed', 'rejected')]),
+            '*' => Http::response(['data' => $this->serviceStatus('shipping', 'pending', 'waiting')]),
+        ]);
+
+        $this->getJson('/api/orders/'.self::ORDER_ID.'/tracking')
+            ->assertOk()
+            ->assertJsonPath('data.overall_status', 'FAILED')
+            ->assertJsonPath('data.order.status', 'FAILED');
     }
 
     public function test_tracking_returns_not_found_without_querying_services_for_an_unknown_order(): void
