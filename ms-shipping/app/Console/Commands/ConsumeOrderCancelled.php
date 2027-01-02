@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use Acme\EventContracts\Events\PedidoCancelado;
+use Acme\EventContracts\Processing\IdempotentEventProcessor;
 use App\Application\Handlers\OrderCancelledHandler;
 use App\Infrastructure\Messaging\EventConsumer;
 use App\Infrastructure\Messaging\OrderStatusOutboxPublisher;
@@ -16,12 +17,17 @@ class ConsumeOrderCancelled extends Command
 
     public function handle(
         EventConsumer $consumer,
+        IdempotentEventProcessor $processor,
         OrderCancelledHandler $handler,
         OrderStatusOutboxPublisher $outboxPublisher
     ): int {
         $consumer->consume(
             PedidoCancelado::EVENT_TYPE,
-            fn (array $event) => $handler->handle($event),
+            function (array $event) use ($processor, $handler): ?array {
+                $processor->process($event, fn (array $message) => $handler->handle($message));
+
+                return null;
+            },
             config('services.rabbitmq.cancellation_queue'),
             fn () => $outboxPublisher->publishPending()
         );
