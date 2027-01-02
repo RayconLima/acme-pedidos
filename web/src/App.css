@@ -1701,6 +1701,33 @@
   height: 30px;
 }
 
+.shipment-card {
+  padding: 14px;
+}
+
+.shipment-toolbar {
+  align-items: stretch;
+  flex-direction: column;
+}
+
+.shipment-filters {
+  align-items: stretch;
+  flex-wrap: wrap;
+}
+
+.shipment-filters .table-search {
+  flex: 1 1 180px;
+}
+
+.shipment-filters select {
+  flex: 1 1 auto;
+}
+
+.shipment-error {
+  align-items: flex-start;
+  flex-direction: column;
+}
+
 .service-placeholder {
   display: flex;
   align-items: center;
@@ -1736,6 +1763,105 @@
   color: #9299a7;
   font-size: 9px;
   line-height: 1.6;
+}
+
+.shipment-card {
+  padding: 19px;
+}
+
+.shipment-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 15px;
+}
+
+.shipment-toolbar-title {
+  display: grid;
+  gap: 4px;
+}
+
+.shipment-toolbar-title h2 {
+  margin: 0;
+  color: #30394b;
+  font-size: 12px;
+}
+
+.shipment-toolbar-title > span {
+  color: #9299a7;
+  font-size: 9px;
+}
+
+.shipment-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shipment-filters select {
+  height: 33px;
+  padding: 0 9px;
+  border: 1px solid #e5e8ef;
+  border-radius: 7px;
+  color: #4c5669;
+  background: #fff;
+  font: inherit;
+  font-size: 9px;
+}
+
+.shipment-table {
+  min-width: 590px;
+}
+
+.shipment-order-reference {
+  color: #4d5fc2;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.shipment-order-reference:hover {
+  text-decoration: underline;
+}
+
+.shipment-reference-missing,
+.shipment-no-action {
+  color: #9299a7;
+}
+
+.shipment-dispatch-button {
+  min-height: 29px;
+  padding: 0 9px;
+  font-size: 9px;
+}
+
+.shipment-pagination {
+  padding-top: 14px;
+}
+
+.shipment-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid #f0d6d0;
+  border-radius: 8px;
+  color: #9e4c3e;
+  background: #fff8f6;
+  font-size: 10px;
+}
+
+.shipment-action-error {
+  margin: 0 0 12px;
+}
+
+.shipment-loading {
+  padding: 36px 15px;
+  color: #858d9c;
+  font-size: 11px;
+  text-align: center;
 }
 
 .notifications-card {

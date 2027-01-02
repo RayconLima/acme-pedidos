@@ -125,6 +125,7 @@ class OrderApiTest extends TestCase
             $event->payload['payload']['cliente_id']
         );
         $this->assertSame(25.69, $event->payload['payload']['valor_total']);
+        $this->assertSame($response->json('data.reference'), $event->payload['payload']['pedido_referencia']);
         $this->assertArrayNotHasKey('product_name', $event->payload['payload']['itens'][0]);
         $this->assertNull($event->published_at);
 

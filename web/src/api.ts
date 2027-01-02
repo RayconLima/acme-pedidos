@@ -61,8 +61,27 @@ export interface OrderTracking {
   checked_at: string
 }
 
+export type ShipmentStatus = 'awaiting_dispatch' | 'shipped' | 'delivered' | 'cancelled' | 'failed'
+
+export interface Shipment {
+  id: string
+  orderId: string
+  reference: string | null
+  status: ShipmentStatus
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ShipmentPage {
+  data: Shipment[]
+  currentPage: number
+  lastPage: number
+  total: number
+}
+
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '')
 const NOTIFICATION_API_BASE_URL = (import.meta.env.VITE_NOTIFICATION_API_BASE_URL || '/api').replace(/\/+$/, '')
+const SHIPPING_API_BASE_URL = (import.meta.env.VITE_SHIPPING_API_BASE_URL || '/api/shipping').replace(/\/+$/, '')
 
 interface ApiNotification {
   id: string
@@ -335,6 +354,100 @@ export async function getOrderTracking(orderId: string, signal?: AbortSignal): P
   }
 }
 
+export async function getOrderById(orderId: string, signal?: AbortSignal): Promise<Order> {
+  const response = await fetch(`${API_BASE_URL}/orders/${encodeURIComponent(orderId)}`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  const body = await readJson(response)
+
+  if (!response.ok) {
+    throw new ApiError(getResponseMessage(body), response.status)
+  }
+
+  if (!isRecord(body) || !isApiOrder(body.data) || body.data.id !== orderId) {
+    throw new ApiError('A API retornou um pedido em formato inválido.', response.status)
+  }
+
+  return toOrder(body.data)
+}
+
+export async function getShipments(
+  search: string,
+  status: ShipmentStatus | '',
+  page: number,
+  signal?: AbortSignal,
+): Promise<ShipmentPage> {
+  const params = new URLSearchParams({ page: String(page), per_page: '20' })
+  if (search.trim()) {
+    params.set('busca', search.trim())
+  }
+  if (status) {
+    params.set('status', status)
+  }
+
+  const response = await fetch(`${SHIPPING_API_BASE_URL}/shipments?${params}`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  const body = await readJson(response)
+
+  if (!response.ok) {
+    throw new ApiError(getResponseMessage(body), response.status)
+  }
+
+  if (
+    !isRecord(body)
+    || !Array.isArray(body.data)
+    || !body.data.every(isApiShipment)
+    || !isRecord(body.meta)
+    || typeof body.meta.current_page !== 'number'
+    || typeof body.meta.last_page !== 'number'
+    || typeof body.meta.total !== 'number'
+  ) {
+    throw new ApiError('A API retornou uma lista de expedições em formato inválido.', response.status)
+  }
+
+  return {
+    data: body.data.map((shipment) => ({
+      id: shipment.id,
+      orderId: shipment.order_id,
+      reference: shipment.reference,
+      status: shipment.status,
+      createdAt: shipment.created_at,
+      updatedAt: shipment.updated_at,
+    })),
+    currentPage: body.meta.current_page,
+    lastPage: body.meta.last_page,
+    total: body.meta.total,
+  }
+}
+
+export async function dispatchShipment(orderId: string): Promise<ShipmentStatus> {
+  const response = await fetch(`${SHIPPING_API_BASE_URL}/orders/${encodeURIComponent(orderId)}/dispatch`, {
+    method: 'POST',
+    headers: { Accept: 'application/json' },
+  })
+  const body = await readJson(response)
+
+  if (!response.ok) {
+    throw new ApiError(getResponseMessage(body), response.status)
+  }
+
+  if (
+    !isRecord(body)
+    || !isRecord(body.data)
+    || body.data.order_id !== orderId
+    || body.data.service !== 'shipping'
+    || body.data.state !== 'completed'
+    || !isShipmentStatus(body.data.status)
+  ) {
+    throw new ApiError('A API retornou a confirmação de despacho em formato inválido.', response.status)
+  }
+
+  return body.data.status
+}
+
 async function readJson(response: Response): Promise<unknown> {
   try {
     return await response.json()
@@ -391,6 +504,31 @@ function isApiOrder(value: unknown): value is ApiOrder {
     ))
     && Array.isArray(value.items)
     && value.items.every(isApiOrderItem)
+}
+
+function isApiShipment(value: unknown): value is {
+  id: string
+  order_id: string
+  reference: string | null
+  status: ShipmentStatus
+  created_at: string
+  updated_at: string
+} {
+  return isRecord(value)
+    && typeof value.id === 'string'
+    && typeof value.order_id === 'string'
+    && (typeof value.reference === 'string' || value.reference === null)
+    && isShipmentStatus(value.status)
+    && typeof value.created_at === 'string'
+    && typeof value.updated_at === 'string'
+}
+
+function isShipmentStatus(value: unknown): value is ShipmentStatus {
+  return value === 'awaiting_dispatch'
+    || value === 'shipped'
+    || value === 'delivered'
+    || value === 'cancelled'
+    || value === 'failed'
 }
 
 function isApiOrderItem(value: unknown): value is ApiOrderItem {

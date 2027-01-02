@@ -28,6 +28,15 @@ interface ApiNotificationFixture {
   created_at: string
 }
 
+interface ApiShipmentFixture {
+  id: string
+  order_id: string
+  reference: string | null
+  status: 'awaiting_dispatch' | 'shipped' | 'delivered' | 'cancelled' | 'failed'
+  created_at: string
+  updated_at: string
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -62,6 +71,7 @@ describe('Acme Pedidos interface', () => {
   let mockProducts: typeof DEMO_PRODUCTS
   let mockOrders: ApiOrderFixture[]
   let mockNotifications: ApiNotificationFixture[]
+  let mockShipments: ApiShipmentFixture[]
   let rejectClientCreate: boolean
   let rejectNotifications: boolean
 
@@ -71,6 +81,14 @@ describe('Acme Pedidos interface', () => {
     mockProducts = DEMO_PRODUCTS.map((product) => ({ ...product }))
     mockOrders = DEMO_ORDERS.map((order) => apiOrder(order, mockClients))
     mockNotifications = []
+    mockShipments = [{
+      id: 'shipment-1',
+      order_id: DEMO_ORDERS[0].id,
+      reference: DEMO_ORDERS[0].reference,
+      status: 'awaiting_dispatch',
+      created_at: '2027-01-01T11:00:00.000Z',
+      updated_at: '2027-01-01T11:00:00.000Z',
+    }]
     rejectClientCreate = false
     rejectNotifications = false
     window.history.replaceState({}, '', '/visao-geral')
@@ -131,6 +149,39 @@ describe('Acme Pedidos interface', () => {
             unread_count: mockNotifications.filter((notification) => notification.read_at === null).length,
           },
         })
+      }
+
+      if (method === 'GET' && path.startsWith('/api/shipping/shipments?')) {
+        const url = new URL(path, 'http://localhost')
+        const search = (url.searchParams.get('busca') ?? '').toLocaleLowerCase('pt-BR')
+        const status = url.searchParams.get('status')
+        const filtered = mockShipments.filter((shipment) => (
+          (!search || (shipment.reference?.toLocaleLowerCase('pt-BR').includes(search) ?? false))
+          && (!status || shipment.status === status)
+        ))
+        const page = Number(url.searchParams.get('page') ?? '1')
+        const start = (page - 1) * 20
+        return jsonResponse({
+          data: filtered.slice(start, start + 20),
+          meta: { current_page: page, last_page: Math.max(1, Math.ceil(filtered.length / 20)), total: filtered.length },
+        })
+      }
+
+      if (method === 'POST' && path.startsWith('/api/shipping/orders/') && path.endsWith('/dispatch')) {
+        const orderId = path.split('/').at(-2)
+        const shipment = mockShipments.find((entry) => entry.order_id === orderId)
+        if (!shipment) {
+          return jsonResponse({ message: 'Envio não encontrado.' }, 404)
+        }
+        shipment.status = 'shipped'
+        shipment.updated_at = '2027-01-01T12:00:00.000Z'
+        return jsonResponse({ data: { order_id: shipment.order_id, service: 'shipping', state: 'completed', status: shipment.status } })
+      }
+
+      if (method === 'GET' && path.startsWith('/api/orders/') && !path.endsWith('/tracking')) {
+        const orderId = path.split('/').at(-1)
+        const order = mockOrders.find((entry) => entry.id === orderId)
+        return order ? jsonResponse({ data: order }) : jsonResponse({ message: 'Not found' }, 404)
       }
 
       if (method === 'PATCH' && path.startsWith('/api/notifications/') && path.endsWith('/read')) {
@@ -278,6 +329,34 @@ describe('Acme Pedidos interface', () => {
 
     expect(screen.getByRole('heading', { name: 'Pedidos' })).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'Cliente' })).toBeInTheDocument()
+  })
+
+  it('lists live shipments and dispatches an order from the sidebar page', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const navigation = within(screen.getByRole('navigation', { name: 'Navegação principal' }))
+    await user.click(navigation.getByRole('link', { name: /Expedição/ }))
+
+    expect(await screen.findByRole('link', { name: DEMO_ORDERS[0].reference })).toBeInTheDocument()
+    const shipmentRow = screen.getByRole('row', { name: new RegExp(DEMO_ORDERS[0].reference) })
+    expect(within(shipmentRow).getByText('Aguardando despacho')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Despachar' }))
+
+    expect(await within(shipmentRow).findByText('Despachado')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith(`/api/shipping/orders/${DEMO_ORDERS[0].id}/dispatch`, expect.objectContaining({
+      method: 'POST',
+    }))
+  })
+
+  it('recovers public references for shipments created before references were added to events', async () => {
+    const user = userEvent.setup()
+    mockShipments[0].reference = null
+    render(<App />)
+    const navigation = within(screen.getByRole('navigation', { name: 'Navegação principal' }))
+    await user.click(navigation.getByRole('link', { name: /Expedição/ }))
+
+    expect(await screen.findByRole('link', { name: DEMO_ORDERS[0].reference })).toBeInTheDocument()
+    expect(screen.queryByText('Referência indisponível')).not.toBeInTheDocument()
   })
 
   it('opens the notification inbox from the topbar and marks notifications as read', async () => {
