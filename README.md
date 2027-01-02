@@ -109,6 +109,27 @@ docker compose -f ms-orders/docker-compose.yml exec app php artisan app:consume-
 
 Os consumidores publicam automaticamente os eventos pendentes da outbox de status após processar mensagens. Se o RabbitMQ estiver indisponível, eles permanecem na outbox e podem ser reenviados com `php artisan app:publish-order-status-events` no serviço correspondente.
 
+#### Retry, dead-letter e replay
+
+Falhas transitórias de consumo são tentadas novamente após 1, 5 e 15 segundos.
+Payloads inválidos e erros permanentes vão para a fila `<fila>.dead`; os erros
+de consumo e tentativas também são registrados em `dead_letter_events`, sem
+incluir o payload nos logs. Os tipos `no_route`, `broker_nack`,
+`broker_connection`, `permanent_handler` e `transient_handler` diferenciam as
+falhas no log. Publicações da outbox que não chegam a uma fila permanecem
+pendentes até a rota ser corrigida.
+
+Execute os comandos no serviço que possui a fila ou outbox do evento:
+
+```bash
+docker compose -f ms-shipping/docker-compose.yml exec app php artisan app:events:inspect UUID_DO_EVENTO
+docker compose -f ms-shipping/docker-compose.yml exec app php artisan app:events:replay UUID_DO_EVENTO
+```
+
+`inspect` exibe apenas metadados. `replay` publica a mensagem com confirmação
+do broker antes de registrar o replay; os consumidores mantêm idempotência para
+evitar repetir efeitos de negócio.
+
 O inventory reserva os itens do pedido. O invoicing registra uma fatura local. O notification grava uma notificação pendente; o contrato atual contém `cliente_id`, mas não endereço de e-mail, então o envio externo ainda não é realizado. A central web consulta `GET /api/notifications` e marca avisos como lidos por `PATCH /api/notifications/{id}/read` no `ms-notification`. Cada serviço disponibiliza `GET /api/orders/{id}/status`; o tracking agrega essas leituras para exibição, enquanto o status persistido do pedido vem exclusivamente dos eventos projetados pelo `ms-orders`.
 
 ### 3. Health Check (RPC Pattern)

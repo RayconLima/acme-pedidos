@@ -40,6 +40,9 @@ return [
         'queue' => env('RABBITMQ_QUEUE', 'ms-notification.queue'),
         'orders_queue' => env('RABBITMQ_ORDERS_QUEUE', 'ms-notification.orders.queue'),
         'cancellation_queue' => env('RABBITMQ_CANCELLATION_QUEUE', 'ms-notification.cancellations.queue'),
+        'retry_exchange' => env('RABBITMQ_RETRY_EXCHANGE', 'acme.events.retry'),
+        'dead_letter_exchange' => env('RABBITMQ_DEAD_LETTER_EXCHANGE', 'acme.events.dead-letter'),
+        'retry_delays_ms' => [1000, 5000, 15000],
     ],
 
 ];
