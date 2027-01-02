@@ -18,6 +18,12 @@ Os cadastros de clientes e produtos estão conectados às APIs: clientes usam
 `/api/products` no `ms-inventory` (`http://localhost:8989`). O proxy do Vite
 encaminha cada rota ao serviço correspondente.
 
+A central de notificações usa `GET /api/notifications` e
+`PATCH /api/notifications/{id}/read` no `ms-notification`
+(`http://localhost:8993`). O proxy do Vite encaminha essas rotas; em outros
+ambientes, configure `VITE_NOTIFICATION_API_BASE_URL` para a base da API de
+notificações.
+
 Clientes e produtos são persistidos pelas APIs. Pedidos continuam como prévia
 local, em memória da sessão, e ainda não são enviados à API. A timeline mostra
 as etapas como aguardando e só deve avançar quando a integração de eventos

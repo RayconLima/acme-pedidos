@@ -17,9 +17,11 @@ class OrderNotification extends Model
         'client_id',
         'status',
         'payload',
+        'read_at',
     ];
 
     protected $casts = [
         'payload' => 'array',
+        'read_at' => 'datetime',
     ];
 }

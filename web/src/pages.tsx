@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import type { Client, NewClientInput, NewOrderInput, NewProductInput, Order, Product } from './types'
+import type {
+  Client,
+  NewClientInput,
+  NewOrderInput,
+  NewProductInput,
+  Order,
+  OrderNotification,
+  Product,
+} from './types'
 import {
   getOrderTracking,
   getOrders,
@@ -27,6 +35,16 @@ function formatMoney(cents: number): string {
 
 function formatDate(value: string): string {
   return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(value))
+}
+
+function formatDateTime(value: string): string {
+  return new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(value))
 }
 
 function orderStatusLabel(status: string): string {
@@ -1004,6 +1022,150 @@ export function ServicePage({ service }: { service: string }) {
         <span className="service-placeholder-icon" aria-hidden="true">↗</span>
         <div><h2>Integração em preparação</h2><p>Esta tela está pronta para receber os eventos de {service.toLocaleLowerCase('pt-BR')}. Nenhum status é exibido até a API confirmar o processamento.</p></div>
         <span className="status-chip status-waiting">Aguardando integração</span>
+      </section>
+    </>
+  )
+}
+
+export function NotificationPage({
+  notifications,
+  unreadCount,
+  actionError,
+  total,
+  currentPage,
+  lastPage,
+  isLoading,
+  error,
+  markingNotificationId,
+  onMarkRead,
+  onPageChange,
+  onRetry,
+}: {
+  notifications: OrderNotification[]
+  unreadCount: number
+  actionError: string
+  total: number
+  currentPage: number
+  lastPage: number
+  isLoading: boolean
+  error: string
+  markingNotificationId: string | null
+  onMarkRead: (notificationId: string) => Promise<void>
+  onPageChange: (page: number) => void
+  onRetry: () => void
+}) {
+  return (
+    <>
+      <PageHeading
+        eyebrow="CENTRAL DE AVISOS"
+        title="Notificações"
+        description="Acompanhe os eventos recentes dos pedidos e marque os avisos já revisados."
+      />
+      <section aria-label="Lista de notificações" className="content-card notifications-card">
+        {actionError && (
+          <div className="notifications-state notifications-error" role="alert">
+            <p>{actionError}</p>
+          </div>
+        )}
+        <div className="notifications-toolbar">
+          <div>
+            <h2>Atividade recente</h2>
+            <p>{total} {total === 1 ? 'notificação' : 'notificações'}</p>
+          </div>
+          <div className="notifications-toolbar-actions">
+            <span className={`notifications-unread-count${unreadCount > 0 ? ' has-unread' : ''}`}>
+              {unreadCount} {unreadCount === 1 ? 'não lida' : 'não lidas'}
+            </span>
+            <button
+              aria-label="Atualizar notificações"
+              className="button button-light"
+              disabled={isLoading}
+              onClick={onRetry}
+              type="button"
+            >Atualizar</button>
+          </div>
+        </div>
+
+        {isLoading ? (
+          <div className="notifications-state" role="status">Carregando notificações…</div>
+        ) : error ? (
+          <div className="notifications-state notifications-error" role="alert">
+            <p>{error}</p>
+            <button className="button button-light" onClick={onRetry} type="button">Tentar novamente</button>
+          </div>
+        ) : notifications.length === 0 ? (
+          <EmptyState
+            title="Tudo em dia"
+            detail="Quando houver atualizações de pedidos, elas aparecerão aqui."
+          />
+        ) : (
+          <ul className="notification-list">
+            {notifications.map((notification) => {
+              const isUnread = notification.readAt === null
+              const statusLabel = notification.status === 'pending'
+                ? 'Aguardando processamento'
+                : notification.status === 'cancelled'
+                  ? 'Cancelada'
+                  : notification.status === 'failed'
+                    ? 'Falhou'
+                    : notification.status
+
+              return (
+                <li className={`notification-item${isUnread ? ' unread' : ''}`} key={notification.id}>
+                  <span className={`notification-item-icon ${notification.type}`} aria-hidden="true">
+                    {notification.type === 'order_cancelled' ? '×' : '↗'}
+                  </span>
+                  <div className="notification-item-content">
+                    <div className="notification-item-meta">
+                      <span className={`status-chip ${notification.status === 'cancelled' ? 'status-neutral' : notification.status === 'failed' ? 'status-empty' : 'status-waiting'}`}>
+                        {statusLabel}
+                      </span>
+                      <time dateTime={notification.createdAt}>{formatDateTime(notification.createdAt)}</time>
+                    </div>
+                    <h3>{notification.title}</h3>
+                    <p>{notification.message}</p>
+                    <small>
+                      Pedido {notification.orderId.slice(0, 8)}
+                      {notification.itemsCount > 0 && ` · ${notification.itemsCount} ${notification.itemsCount === 1 ? 'item' : 'itens'}`}
+                    </small>
+                  </div>
+                  {isUnread ? (
+                    <button
+                      className="notification-read-button"
+                      disabled={markingNotificationId === notification.id}
+                      onClick={() => { void onMarkRead(notification.id) }}
+                      type="button"
+                    >
+                      {markingNotificationId === notification.id ? 'Salvando…' : 'Marcar como lida'}
+                    </button>
+                  ) : (
+                    <span className="notification-read-label">Lida</span>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+
+        {!isLoading && !error && lastPage > 1 && (
+          <div className="pagination-controls notification-pagination">
+            <button
+              aria-label="Página anterior"
+              className="button button-light"
+              disabled={currentPage <= 1}
+              onClick={() => onPageChange(currentPage - 1)}
+              type="button"
+            >Anterior</button>
+            <span>Página {currentPage} de {lastPage}</span>
+            <button
+              aria-label="Próxima página"
+              className="button button-light"
+              disabled={currentPage >= lastPage}
+              onClick={() => onPageChange(currentPage + 1)}
+              type="button"
+            >Próxima</button>
+          </div>
+        )}
       </section>
     </>
   )

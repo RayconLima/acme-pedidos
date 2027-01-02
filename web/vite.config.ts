@@ -9,6 +9,10 @@ export default defineConfig({
         target: 'http://localhost:8989',
         changeOrigin: true,
       },
+      '/api/notifications': {
+        target: 'http://localhost:8993',
+        changeOrigin: true,
+      },
       '/api': {
         target: 'http://localhost:8990',
         changeOrigin: true,

@@ -37,6 +37,7 @@ class OrderCreatedConsumerTest extends TestCase
             $table->uuid('client_id');
             $table->string('status', 20);
             $table->json('payload');
+            $table->timestamp('read_at')->nullable();
             $table->timestamps();
         });
 
@@ -87,6 +88,17 @@ class OrderCreatedConsumerTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.state', 'cancelled')
             ->assertJsonPath('data.status', 'cancelled');
+    }
+
+    public function test_cancelling_an_existing_order_updates_its_notification_type(): void
+    {
+        app(OrderCreatedHandler::class)->handle($this->orderEvent());
+        app(\App\Application\Handlers\OrderCancelledHandler::class)->handle($this->cancellationEvent());
+
+        $notification = OrderNotification::query()->sole();
+
+        $this->assertSame('cancelled', $notification->status);
+        $this->assertSame('order_cancelled', $notification->payload['type']);
     }
 
     private function orderEvent(): array

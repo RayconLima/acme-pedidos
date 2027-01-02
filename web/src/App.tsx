@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   BrowserRouter,
   Navigate,
@@ -13,6 +13,7 @@ import {
   ClientPage,
   DashboardPage,
   NewOrderPage,
+  NotificationPage,
   OrdersPage,
   ProductPage,
   ServicePage,
@@ -26,12 +27,14 @@ import {
   createOrder as createOrderRequest,
   createProduct as createProductRequest,
   getClients,
+  getNotifications,
   getOrders,
   getProducts,
+  markNotificationAsRead as markNotificationAsReadRequest,
   restoreClient as restoreClientRequest,
   updateClient as updateClientRequest,
 } from './api'
-import type { Client, Order, Product } from './types'
+import type { Client, Order, OrderNotification, Product } from './types'
 import './App.css'
 
 const NAVIGATION = [
@@ -84,6 +87,14 @@ function AppShell({
   ordersLoading,
   ordersError,
   onRetryOrders,
+  notificationUnreadCount,
+  notifications,
+  notificationsLoading,
+  notificationsError,
+  markingNotificationId,
+  onOpenNotifications,
+  onRetryNotifications,
+  onMarkNotificationRead,
 }: {
   orderCount: number
   clientsLoading: boolean
@@ -95,15 +106,61 @@ function AppShell({
   ordersLoading: boolean
   ordersError: string
   onRetryOrders: () => void
+  notificationUnreadCount: number
+  notifications: OrderNotification[]
+  notificationsLoading: boolean
+  notificationsError: string
+  markingNotificationId: string | null
+  onOpenNotifications: () => void
+  onRetryNotifications: () => void
+  onMarkNotificationRead: (notificationId: string) => Promise<void>
 }) {
   const location = useLocation()
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const notificationMenuRef = useRef<HTMLDivElement>(null)
+  const notificationButtonRef = useRef<HTMLButtonElement>(null)
   const pageTitle = PAGE_TITLES[location.pathname] ?? 'Acme Pedidos'
+
+  useEffect(() => {
+    if (!notificationsOpen) {
+      return
+    }
+
+    function closeOnOutsideClick(event: PointerEvent) {
+      if (event.target instanceof Node && !notificationMenuRef.current?.contains(event.target)) {
+        setNotificationsOpen(false)
+      }
+    }
+
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setNotificationsOpen(false)
+        notificationButtonRef.current?.focus()
+      }
+    }
+
+    document.addEventListener('pointerdown', closeOnOutsideClick)
+    document.addEventListener('keydown', closeOnEscape)
+
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [notificationsOpen])
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     navigate(`/pedidos?busca=${encodeURIComponent(search.trim())}`)
+  }
+
+  function toggleNotifications() {
+    const shouldOpen = !notificationsOpen
+    setNotificationsOpen(shouldOpen)
+    if (shouldOpen) {
+      onOpenNotifications()
+    }
   }
 
   return (
@@ -185,10 +242,71 @@ function AppShell({
             <NavLink className="topbar-create-button" to="/pedidos/novo">
               <span aria-hidden="true">+</span> Novo pedido
             </NavLink>
-            <button className="notification-button" type="button" aria-label="Notificações da conta">
-              <NavigationIcon name="notifications" />
-              <span />
-            </button>
+            <div className="notification-menu" ref={notificationMenuRef}>
+              <button
+                aria-label={`Notificações${notificationUnreadCount > 0
+                  ? `, ${notificationUnreadCount} ${notificationUnreadCount === 1 ? 'não lida' : 'não lidas'}`
+                  : ''}`}
+                aria-expanded={notificationsOpen}
+                aria-haspopup="dialog"
+                aria-controls="notification-dropdown"
+                className={`notification-button${notificationsOpen || location.pathname === '/notificacoes' ? ' active' : ''}`}
+                onClick={toggleNotifications}
+                ref={notificationButtonRef}
+                type="button"
+              >
+                <NavigationIcon name="notifications" />
+                {notificationUnreadCount > 0 && <span aria-hidden="true">{notificationUnreadCount > 99 ? '99+' : notificationUnreadCount}</span>}
+              </button>
+              {notificationsOpen && (
+                <section
+                  aria-label="Notificações recentes"
+                  className="notification-dropdown"
+                  id="notification-dropdown"
+                  role="dialog"
+                >
+                  <div className="notification-dropdown-heading">
+                    <div>
+                      <h2>Notificações</h2>
+                      <p>{notificationUnreadCount} {notificationUnreadCount === 1 ? 'não lida' : 'não lidas'}</p>
+                    </div>
+                    <NavLink onClick={() => setNotificationsOpen(false)} to="/notificacoes">Ver todas</NavLink>
+                  </div>
+                  {notificationsLoading ? (
+                    <p className="notification-dropdown-state" role="status">Carregando notificações…</p>
+                  ) : notificationsError ? (
+                    <div className="notification-dropdown-state" role="alert">
+                      <p>{notificationsError}</p>
+                      <button onClick={onRetryNotifications} type="button">Tentar novamente</button>
+                    </div>
+                  ) : notifications.length === 0 ? (
+                    <p className="notification-dropdown-state">Nenhuma notificação por enquanto.</p>
+                  ) : (
+                    <ul className="notification-dropdown-list">
+                      {notifications.slice(0, 5).map((notification) => (
+                        <li className={notification.readAt === null ? 'unread' : ''} key={notification.id}>
+                          <div>
+                            <strong>{notification.title}</strong>
+                            <p>{notification.message}</p>
+                            <small>Pedido {notification.orderId.slice(0, 8)}</small>
+                          </div>
+                          {notification.readAt === null && (
+                            <button
+                              aria-label={`Marcar ${notification.title.toLocaleLowerCase('pt-BR')} como lida`}
+                              disabled={markingNotificationId === notification.id}
+                              onClick={() => { void onMarkNotificationRead(notification.id) }}
+                              type="button"
+                            >
+                              {markingNotificationId === notification.id ? '…' : 'Lida'}
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              )}
+            </div>
             <button className="profile-button" type="button" aria-label="Perfil de demonstração">
               <span className="profile-avatar">MC</span>
               <span className="profile-copy"><strong>Marina Costa</strong><small>Administradora</small></span>
@@ -246,6 +364,16 @@ function AppRoutes() {
   const [ordersError, setOrdersError] = useState('')
   const [ordersRetry, setOrdersRetry] = useState(0)
   const [ordersLoadedRequest, setOrdersLoadedRequest] = useState('')
+  const [notifications, setNotifications] = useState<OrderNotification[]>([])
+  const [notificationsError, setNotificationsError] = useState('')
+  const [notificationActionError, setNotificationActionError] = useState('')
+  const [notificationsRetry, setNotificationsRetry] = useState(0)
+  const [notificationsLoadedRequest, setNotificationsLoadedRequest] = useState('')
+  const [notificationPage, setNotificationPage] = useState(1)
+  const [notificationTotal, setNotificationTotal] = useState(0)
+  const [notificationLastPage, setNotificationLastPage] = useState(1)
+  const [notificationUnreadCount, setNotificationUnreadCount] = useState(0)
+  const [markingNotificationId, setMarkingNotificationId] = useState<string | null>(null)
   const [orderTotal, setOrderTotal] = useState(0)
   const [allOrderTotal, setAllOrderTotal] = useState(0)
   const [orderLastPage, setOrderLastPage] = useState(1)
@@ -254,6 +382,8 @@ function AppRoutes() {
   const orderPage = Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
   const ordersRequestKey = JSON.stringify([orderSearch, orderPage, ordersRetry])
   const ordersLoading = ordersLoadedRequest !== ordersRequestKey
+  const notificationsRequestKey = JSON.stringify([notificationPage, notificationsRetry])
+  const notificationsLoading = notificationsLoadedRequest !== notificationsRequestKey
 
   useEffect(() => {
     const controller = new AbortController()
@@ -320,6 +450,32 @@ function AppRoutes() {
     return () => controller.abort()
   }, [orderSearch, orderPage, ordersRequestKey, ordersRetry])
 
+  useEffect(() => {
+    const controller = new AbortController()
+
+    void getNotifications(notificationPage, controller.signal)
+      .then((result) => {
+        setNotifications(result.data)
+        setNotificationTotal(result.total)
+        setNotificationLastPage(result.lastPage)
+        setNotificationUnreadCount(result.unreadCount)
+        setNotificationsError('')
+        setNotificationActionError('')
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setNotificationsError(error instanceof Error ? error.message : 'Não foi possível carregar as notificações.')
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setNotificationsLoadedRequest(notificationsRequestKey)
+        }
+      })
+
+    return () => controller.abort()
+  }, [location.pathname, notificationPage, notificationsRequestKey, notificationsRetry])
+
   function retryClients() {
     setClientsLoading(true)
     setClientsError('')
@@ -335,6 +491,34 @@ function AppRoutes() {
   function retryOrders() {
     setOrdersError('')
     setOrdersRetry((current) => current + 1)
+  }
+
+  function retryNotifications() {
+    setNotificationsError('')
+    setNotificationsRetry((current) => current + 1)
+  }
+
+  async function markNotificationRead(notificationId: string) {
+    setMarkingNotificationId(notificationId)
+    setNotificationActionError('')
+
+    try {
+      const updated = await markNotificationAsReadRequest(notificationId)
+      const wasUnread = notifications.some((notification) => notification.id === notificationId && notification.readAt === null)
+
+      setNotifications((current) => current.map((notification) => (
+        notification.id === updated.id ? updated : notification
+      )))
+      setNotificationActionError('')
+
+      if (wasUnread) {
+        setNotificationUnreadCount((current) => Math.max(0, current - 1))
+      }
+    } catch (error) {
+      setNotificationActionError(error instanceof Error ? error.message : 'Não foi possível atualizar a notificação.')
+    } finally {
+      setMarkingNotificationId(null)
+    }
   }
 
   async function createClient(input: NewClientInput): Promise<Client> {
@@ -392,6 +576,14 @@ function AppRoutes() {
             orderCount={allOrderTotal}
             ordersError={ordersError}
             ordersLoading={ordersLoading}
+            notificationUnreadCount={notificationUnreadCount}
+            notifications={notifications}
+            notificationsLoading={notificationsLoading}
+            notificationsError={notificationsError}
+            markingNotificationId={markingNotificationId}
+            onOpenNotifications={retryNotifications}
+            onRetryNotifications={retryNotifications}
+            onMarkNotificationRead={markNotificationRead}
             productsError={productsError}
             productsLoading={productsLoading}
           />
@@ -468,7 +660,25 @@ function AppRoutes() {
           path="/produtos"
         />
         <Route element={<ServicePage service="Expedição" />} path="/expedicao" />
-        <Route element={<ServicePage service="Notificações" />} path="/notificacoes" />
+        <Route
+          element={
+            <NotificationPage
+              currentPage={notificationPage}
+              error={notificationsError}
+              actionError={notificationActionError}
+              isLoading={notificationsLoading}
+              lastPage={notificationLastPage}
+              markingNotificationId={markingNotificationId}
+              notifications={notifications}
+              onMarkRead={markNotificationRead}
+              onPageChange={setNotificationPage}
+              onRetry={retryNotifications}
+              total={notificationTotal}
+              unreadCount={notificationUnreadCount}
+            />
+          }
+          path="/notificacoes"
+        />
         <Route element={<Navigate replace to="/visao-geral" />} path="*" />
       </Route>
     </Routes>

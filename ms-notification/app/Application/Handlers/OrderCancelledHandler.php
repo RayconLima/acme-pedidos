@@ -47,6 +47,9 @@ class OrderCancelledHandler
             ]);
         } elseif ($notification->status !== 'cancelled') {
             $notification->status = 'cancelled';
+            $notificationPayload = $notification->payload ?? [];
+            $notificationPayload['type'] = 'order_cancelled';
+            $notification->payload = $notificationPayload;
             $notification->save();
         }
 
