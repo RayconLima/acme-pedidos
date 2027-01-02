@@ -10,10 +10,15 @@ import type {
   Product,
 } from './types'
 import {
+  dispatchShipment,
+  getOrderById,
   getOrderTracking,
   getOrders,
+  getShipments,
   type OrderTracking,
   type OverallOrderStatus,
+  type Shipment,
+  type ShipmentStatus,
   type ServiceName,
   type ServiceStatus,
 } from './api'
@@ -1022,6 +1027,232 @@ export function ServicePage({ service }: { service: string }) {
         <span className="service-placeholder-icon" aria-hidden="true">↗</span>
         <div><h2>Integração em preparação</h2><p>Esta tela está pronta para receber os eventos de {service.toLocaleLowerCase('pt-BR')}. Nenhum status é exibido até a API confirmar o processamento.</p></div>
         <span className="status-chip status-waiting">Aguardando integração</span>
+      </section>
+    </>
+  )
+}
+
+const SHIPMENT_STATUS_LABELS: Record<ShipmentStatus, string> = {
+  awaiting_dispatch: 'Aguardando despacho',
+  shipped: 'Despachado',
+  delivered: 'Entregue',
+  cancelled: 'Cancelado',
+  failed: 'Falha',
+}
+
+function shipmentStatusClass(status: ShipmentStatus): string {
+  if (status === 'awaiting_dispatch') return 'status-waiting'
+  if (status === 'shipped' || status === 'delivered') return 'status-completed'
+  if (status === 'failed') return 'status-empty'
+  return 'status-neutral'
+}
+
+export function ShipmentPage() {
+  const [shipments, setShipments] = useState<Shipment[]>([])
+  const [searchInput, setSearchInput] = useState('')
+  const [search, setSearch] = useState('')
+  const [status, setStatus] = useState<ShipmentStatus | ''>('')
+  const [currentPage, setCurrentPage] = useState(1)
+  const [lastPage, setLastPage] = useState(1)
+  const [total, setTotal] = useState(0)
+  const [loadedRequest, setLoadedRequest] = useState('')
+  const [error, setError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [dispatchingOrderId, setDispatchingOrderId] = useState<string | null>(null)
+  const [retry, setRetry] = useState(0)
+  const requestKey = JSON.stringify([search, status, currentPage, retry])
+  const isLoading = loadedRequest !== requestKey
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    void getShipments(search, status, currentPage, controller.signal)
+      .then(async (result) => {
+        setShipments(result.data)
+        setCurrentPage(result.currentPage)
+        setLastPage(result.lastPage)
+        setTotal(result.total)
+        setError('')
+
+        const legacyShipments = result.data.filter((shipment) => shipment.reference === null)
+        if (legacyShipments.length > 0) {
+          const orderLookups = await Promise.allSettled(
+            legacyShipments.map((shipment) => getOrderById(shipment.orderId, controller.signal)),
+          )
+          if (controller.signal.aborted) {
+            return
+          }
+
+          const references = new Map(
+            orderLookups.flatMap((lookup) => (
+              lookup.status === 'fulfilled' ? [[lookup.value.id, lookup.value.reference] as const] : []
+            )),
+          )
+          setShipments((current) => current.map((shipment) => (
+            references.has(shipment.orderId)
+              ? { ...shipment, reference: references.get(shipment.orderId) ?? null }
+              : shipment
+          )))
+
+          if (orderLookups.some((lookup) => lookup.status === 'rejected')) {
+            setError('Não foi possível recuperar a referência de um ou mais pedidos antigos.')
+          }
+        }
+      })
+      .catch((loadError: unknown) => {
+        if (!controller.signal.aborted) {
+          setError(loadError instanceof Error ? loadError.message : 'Não foi possível carregar as expedições.')
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoadedRequest(requestKey)
+        }
+      })
+
+    return () => controller.abort()
+  }, [search, status, currentPage, requestKey, retry])
+
+  function submitSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setCurrentPage(1)
+    setSearch(searchInput.trim())
+  }
+
+  async function dispatch(orderId: string) {
+    setDispatchingOrderId(orderId)
+    setActionError('')
+
+    try {
+      const nextStatus = await dispatchShipment(orderId)
+      setShipments((current) => current.map((shipment) => (
+        shipment.orderId === orderId ? { ...shipment, status: nextStatus, updatedAt: new Date().toISOString() } : shipment
+      )))
+      setRetry((current) => current + 1)
+    } catch (dispatchError) {
+      setActionError(dispatchError instanceof Error ? dispatchError.message : 'Não foi possível despachar o pedido.')
+    } finally {
+      setDispatchingOrderId(null)
+    }
+  }
+
+  return (
+    <>
+      <PageHeading
+        eyebrow="OPERAÇÃO"
+        title="Expedição"
+        description="Acompanhe os envios e confirme o despacho dos pedidos prontos."
+      />
+      <section aria-busy={isLoading} aria-label="Lista de expedições" className="content-card shipment-card">
+        <div className="shipment-toolbar">
+          <div className="shipment-toolbar-title">
+            <h2>Envios</h2>
+            <span>{total} registros</span>
+          </div>
+          <form className="shipment-filters" onSubmit={submitSearch}>
+            <label className="table-search">
+              <span aria-hidden="true">⌕</span>
+              <input
+                aria-label="Buscar expedição"
+                onChange={(event) => setSearchInput(event.target.value)}
+                placeholder="Referência ou pedido"
+                value={searchInput}
+              />
+            </label>
+            <label>
+              <select
+                aria-label="Filtrar por status"
+                onChange={(event) => {
+                  setCurrentPage(1)
+                  setStatus(event.target.value as ShipmentStatus | '')
+                }}
+                value={status}
+              >
+                <option value="">Todos os status</option>
+                {Object.entries(SHIPMENT_STATUS_LABELS).map(([key, label]) => (
+                  <option key={key} value={key}>{label}</option>
+                ))}
+              </select>
+            </label>
+            <button className="button button-light" type="submit">Buscar</button>
+          </form>
+        </div>
+
+        {error && (
+          <div className="shipment-error" role="alert">
+            <span>{error}</span>
+            <button className="button button-light" onClick={() => setRetry((current) => current + 1)} type="button">
+              Tentar novamente
+            </button>
+          </div>
+        )}
+        {actionError && <p className="error-banner shipment-action-error" role="alert">{actionError}</p>}
+        {isLoading && shipments.length === 0 && <p className="shipment-loading">Carregando expedições…</p>}
+        {!isLoading && !error && shipments.length === 0 && (
+          <EmptyState title="Nenhuma expedição encontrada" detail="Ajuste a busca ou o status, ou aguarde a chegada de novos pedidos." />
+        )}
+        {shipments.length > 0 && (
+          <div className="order-table-wrap">
+            <table className="catalog-table shipment-table">
+              <thead>
+                <tr>
+                  <th>Pedido</th>
+                  <th>Recebido em</th>
+                  <th>Status</th>
+                  <th>Ação</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shipments.map((shipment) => (
+                  <tr key={shipment.id}>
+                    <td>
+                      {shipment.reference ? (
+                        <Link className="shipment-order-reference" to={`/pedidos?busca=${encodeURIComponent(shipment.reference)}`}>
+                          {shipment.reference}
+                        </Link>
+                      ) : (
+                        <span className="shipment-reference-missing">Referência indisponível</span>
+                      )}
+                    </td>
+                    <td>{formatDateTime(shipment.createdAt)}</td>
+                    <td><span className={`status-chip ${shipmentStatusClass(shipment.status)}`}>{SHIPMENT_STATUS_LABELS[shipment.status]}</span></td>
+                    <td>
+                      {shipment.status === 'awaiting_dispatch' ? (
+                        <button
+                          className="button button-primary shipment-dispatch-button"
+                          disabled={dispatchingOrderId !== null}
+                          onClick={() => { void dispatch(shipment.orderId) }}
+                          type="button"
+                        >
+                          {dispatchingOrderId === shipment.orderId ? 'Despachando…' : 'Despachar'}
+                        </button>
+                      ) : (
+                        <span className="shipment-no-action">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {!isLoading && lastPage > 1 && (
+          <div className="pagination-controls shipment-pagination">
+            <button
+              className="button button-light"
+              disabled={currentPage <= 1}
+              onClick={() => setCurrentPage((page) => page - 1)}
+              type="button"
+            >Anterior</button>
+            <span>Página {currentPage} de {lastPage}</span>
+            <button
+              className="button button-light"
+              disabled={currentPage >= lastPage}
+              onClick={() => setCurrentPage((page) => page + 1)}
+              type="button"
+            >Próxima</button>
+          </div>
+        )}
       </section>
     </>
   )

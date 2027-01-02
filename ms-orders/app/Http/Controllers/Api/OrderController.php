@@ -133,7 +133,8 @@ class OrderController extends Controller
                 pedidoId: $orderId,
                 clienteId: $validated['client_id'],
                 valorTotal: $totalCents / 100,
-                itens: $eventItems
+                itens: $eventItems,
+                pedidoReferencia: $reference
             );
 
             OutboxEvent::create([

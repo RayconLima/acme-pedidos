@@ -30,6 +30,7 @@ class OrderCreatedConsumerTest extends TestCase
             $table->uuid('id')->primary();
             $table->uuid('event_id')->unique();
             $table->uuid('order_id')->unique();
+            $table->string('reference')->nullable();
             $table->string('status', 30);
             $table->timestamps();
         });
@@ -58,6 +59,7 @@ class OrderCreatedConsumerTest extends TestCase
             'occurred_at' => '2026-12-25T17:00:00+00:00',
             'payload' => [
                 'pedido_id' => self::ORDER_ID,
+                'pedido_referencia' => 'AC-01JX9C4H9GV79X2J8MZ8D6WY0P',
                 'cliente_id' => 'c0a80101-0000-4000-8000-000000000004',
                 'itens' => [[
                     'product_id' => 'c0a80101-0000-4000-8000-000000000002',
@@ -69,6 +71,7 @@ class OrderCreatedConsumerTest extends TestCase
 
         app(OrderCreatedHandler::class)->handle($event);
         $this->assertSame('awaiting_dispatch', Shipment::query()->sole()->status);
+        $this->assertSame('AC-01JX9C4H9GV79X2J8MZ8D6WY0P', Shipment::query()->sole()->reference);
 
         $this->getJson('/api/orders/'.self::ORDER_ID.'/status')
             ->assertOk()
@@ -79,6 +82,31 @@ class OrderCreatedConsumerTest extends TestCase
         $this->assertDatabaseHas('outbox_events', [
             'event_type' => 'pedido.servico.status.atualizado.v1',
         ]);
+    }
+
+    public function test_shipments_can_be_searched_by_reference_and_filtered_by_status(): void
+    {
+        Shipment::create([
+            'id' => 'c0a80101-0000-4000-8000-000000000030',
+            'event_id' => 'c0a80101-0000-4000-8000-000000000010',
+            'order_id' => self::ORDER_ID,
+            'reference' => 'AC-01JX9C4H9GV79X2J8MZ8D6WY0P',
+            'status' => 'awaiting_dispatch',
+        ]);
+        Shipment::create([
+            'id' => 'c0a80101-0000-4000-8000-000000000031',
+            'event_id' => 'c0a80101-0000-4000-8000-000000000011',
+            'order_id' => 'c0a80101-0000-4000-8000-000000000002',
+            'reference' => 'AC-01JX9C4H9GV79X2J8MZ8D6WY01',
+            'status' => 'shipped',
+        ]);
+
+        $this->getJson('/api/shipments?busca=AC-01JX9C4H9GV79X2J8MZ8D6WY0P&status=awaiting_dispatch')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.reference', 'AC-01JX9C4H9GV79X2J8MZ8D6WY0P')
+            ->assertJsonPath('data.0.status', 'awaiting_dispatch')
+            ->assertJsonPath('meta.total', 1);
     }
 
     public function test_dispatch_advances_shipment_and_publishes_a_status_event(): void

@@ -24,6 +24,11 @@ A central de notificações usa `GET /api/notifications` e
 ambientes, configure `VITE_NOTIFICATION_API_BASE_URL` para a base da API de
 notificações.
 
+Expedições usam `GET /api/shipments` e `POST /api/orders/{id}/dispatch` no
+`ms-shipping` (`http://localhost:8994`). O proxy do Vite encaminha essas rotas;
+em outros ambientes, configure `VITE_SHIPPING_API_BASE_URL` para a base da API
+de expedição.
+
 Clientes e produtos são persistidos pelas APIs. Pedidos continuam como prévia
 local, em memória da sessão, e ainda não são enviados à API. A timeline mostra
 as etapas como aguardando e só deve avançar quando a integração de eventos

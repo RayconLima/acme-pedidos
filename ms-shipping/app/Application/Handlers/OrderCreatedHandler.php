@@ -23,6 +23,7 @@ class OrderCreatedHandler
             || !is_string($payload['pedido_id'] ?? null)
             || !is_string($payload['cliente_id'] ?? null)
             || !is_array($payload['itens'] ?? null)
+            || (isset($payload['pedido_referencia']) && !is_string($payload['pedido_referencia']))
         ) {
             throw new InvalidArgumentException('Order event contains an invalid payload.');
         }
@@ -45,6 +46,7 @@ class OrderCreatedHandler
             'id' => (string) Str::uuid(),
             'event_id' => $event['event_id'],
             'order_id' => $payload['pedido_id'],
+            'reference' => $payload['pedido_referencia'] ?? null,
             'status' => 'awaiting_dispatch',
         ]);
 

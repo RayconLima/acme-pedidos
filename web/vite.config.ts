@@ -13,6 +13,11 @@ export default defineConfig({
         target: 'http://localhost:8993',
         changeOrigin: true,
       },
+      '/api/shipping': {
+        target: 'http://localhost:8994',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/shipping/, '/api'),
+      },
       '/api': {
         target: 'http://localhost:8990',
         changeOrigin: true,

@@ -16,7 +16,7 @@ import {
   NotificationPage,
   OrdersPage,
   ProductPage,
-  ServicePage,
+  ShipmentPage,
   type NewClientInput,
   type NewOrderInput,
   type NewProductInput,
@@ -659,7 +659,7 @@ function AppRoutes() {
           }
           path="/produtos"
         />
-        <Route element={<ServicePage service="Expedição" />} path="/expedicao" />
+        <Route element={<ShipmentPage />} path="/expedicao" />
         <Route
           element={
             <NotificationPage

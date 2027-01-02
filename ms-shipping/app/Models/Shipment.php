@@ -14,6 +14,7 @@ class Shipment extends Model
         'id',
         'event_id',
         'order_id',
+        'reference',
         'status',
     ];
 }

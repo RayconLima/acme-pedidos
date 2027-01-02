@@ -15,7 +15,8 @@ class PedidoCriado extends AbstractEvent
         string $pedidoId,
         string $clienteId,
         float $valorTotal,
-        array $itens
+        array $itens,
+        ?string $pedidoReferencia = null
     ) {
         parent::__construct(
             eventId: $eventId,
@@ -24,12 +25,12 @@ class PedidoCriado extends AbstractEvent
             source: $source,
             target: $target,
             occurredAt: $occurredAt,
-            payload: [
+            payload: array_merge([
                 'pedido_id'   => $pedidoId,
                 'cliente_id'  => $clienteId,
                 'valor_total' => $valorTotal,
                 'itens'       => $itens,
-            ]
+            ], $pedidoReferencia === null ? [] : ['pedido_referencia' => $pedidoReferencia])
         );
     }
 }
